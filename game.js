@@ -22,19 +22,17 @@ async function loadBossData() {
     const response = await fetch('/api/v1/bosses/random');
     const data = await response.json();
 
-    if (data && data.name) {
-      bossName = data.name;
-    }
+    if (data && data.name) bossName = data.name;
+    if (data && data.image) setBossImage(data.image);
 
-    if (data && data.image) {
-      setBossImage(data.image);
-    }
     const waitMs = (Number(data.next_change_seconds) || 300) * 1000;
     changeAt = Date.now() + waitMs;
     clearTimeout(bossTimer);
     bossTimer = setTimeout(loadBossData, waitMs + 500);
   } catch (err) {
     console.error('Boss verisi alınamadı:', err);
+    clearTimeout(bossTimer);
+    bossTimer = setTimeout(loadBossData, 5000);
   }
 }
 
@@ -49,8 +47,8 @@ const battleBox = {
 };
 
 const player = {
-  x: battleBox.x + battleBox.width / 2 - 8,
-  y: battleBox.y + battleBox.height / 2 - 8,
+  x: battleBox.x + battleBox.width / 2 - 4.5,
+  y: battleBox.y + battleBox.height / 2 - 4.5,
   size: 9,
   speed: 4
 };
@@ -58,7 +56,9 @@ const player = {
 const keys = {};
 
 document.addEventListener('keydown', (e) => {
+  if (e.key.startsWith('Arrow') || e.key === ' ') e.preventDefault();
   keys[e.key] = true;
+  if (gameOver && (e.key === 'Enter' || e.key === ' ')) resetGame();
 });
 
 document.addEventListener('keyup', (e) => {
@@ -66,10 +66,12 @@ document.addEventListener('keyup', (e) => {
 });
 
 // ===== SALDIRI SİSTEMİ (yönlendirmeli) =====
+const DEBUG = true; // true: yeşil güvenli bölge ve hitbox görünür. Yayında false yap
+
 const ATTACK = {
-  startRate: 1.5,       // başlangıçta saniyede saldırı sayısı
-  maxRate: 8,          // üst sınır
-  rateGrowth: 0.15,     // her saniye artış
+  startRate: 1.5,
+  maxRate: 8,
+  rateGrowth: 0.15,
   startSpeed: 80,
   maxSpeed: 155,
   speedGrowth: 1.5,
@@ -79,15 +81,15 @@ const ATTACK = {
   lineLength: [20, 50],
   lineThickness: 3,
   dotSize: 3,
-  rampSeconds: 180,     // zorluk 3 dakikada maksimuma ulaşır
-  roundStart: 8,        // ilk tur süresi (sn)
-  roundEnd: 4.5,        // en zor turun süresi (sn)
-  safeHalfStart: 45,    // güvenli bölge yarı genişliği (başta)
-  safeHalfEnd: 22       // güvenli bölge yarı genişliği (sonda)
+  rampSeconds: 180,
+  roundStart: 8,
+  roundEnd: 4.5,
+  safeHalfStart: 45,
+  safeHalfEnd: 22
 };
 
 const attacks = [];
-const attackStartTime = performance.now();
+let attackStartTime = performance.now();
 let lastAttackTime = attackStartTime;
 let spawnAccumulator = 0;
 
@@ -116,6 +118,8 @@ function pickAxis(lo, hi, dir) {
   return rand(lo, hi);
 }
 
+let round = null; // makePlan'dan ÖNCE tanımlı olmalı
+
 // Bir tur planı: hangi yönlerden saldırı gelecek + gizli güvenli nokta
 function makePlan(d) {
   const all = [0, 1, 2, 3]; // 0 sol, 1 sağ, 2 üst, 3 alt
@@ -127,7 +131,7 @@ function makePlan(d) {
   if (d > 0.8 && Math.random() < 0.4) n = 4;
   const sides = all.slice(0, n);
 
-  // Saldırıların iteceği yön (oyuncunun kaçması gereken taraf)
+  // Saldırıların iteceği yön
   let px = 0, py = 0;
   for (const s of sides) {
     if (s === 0) px++;
@@ -136,40 +140,44 @@ function makePlan(d) {
     if (s === 3) py--;
   }
 
+  const b = battleBox, bw = b.borderWidth, h = safeHalf(d);
+  let x = pickAxis(b.x + bw + h, b.x + b.width - bw - h, Math.sign(px));
+  let y = pickAxis(b.y + bw + h, b.y + b.height - bw - h, Math.sign(py));
+
+  // Yeni bölge eskisine en fazla 110px uzakta olsun
   if (round) {
     const maxJump = 110;
     x = Math.max(round.cur.x - maxJump, Math.min(round.cur.x + maxJump, x));
     y = Math.max(round.cur.y - maxJump, Math.min(round.cur.y + maxJump, y));
   }
   return { sides, x, y };
-  return { sides, x, y };
 }
 
-let round = null;
-round = { cur: makePlan(0), next: null, end: 0 };
-round.next = makePlan(0);
-round.end = performance.now() / 1000 + ATTACK.roundStart;
+function initRound() {
+  round = null;
+  round = { cur: makePlan(0), next: null, end: 0 };
+  round.next = makePlan(0);
+  round.end = performance.now() / 1000 + ATTACK.roundStart;
+}
+initRound();
 
 // Oyuncuyu güvenli bölgeye doğru iten yönü ağırlıklı seçer
 function pickSide(d) {
   const px = player.x + player.size / 2;
   const py = player.y + player.size / 2;
-  const dx = round.cur.x - px;   // + ise güvenli bölge sağda
-  const dy = round.cur.y - py;   // + ise güvenli bölge aşağıda
+  const dx = round.cur.x - px;
+  const dy = round.cur.y - py;
 
-  // Her yön için ağırlık: 0 sol, 1 sağ, 2 üst, 3 alt
-  // Güvenli bölge solda ise oyuncuyu sola itmek için SAĞdan saldırı gelir
-  const strength = 1 + 3 * d;          // oyun ilerledikçe yönlendirme güçlenir
-  const w = [0.4, 0.4, 0.4, 0.4];      // taban: her yönden az da olsa gelir
+  const strength = 1 + 3 * d;
+  const w = [0.4, 0.4, 0.4, 0.4];
   const ax = Math.abs(dx), ay = Math.abs(dy);
   const total = ax + ay + 1;
 
-  if (dx < 0) w[1] += strength * (ax / total) * 2;  // bölge solda -> sağdan saldır
-  if (dx > 0) w[0] += strength * (ax / total) * 2;  // bölge sağda -> soldan saldır
-  if (dy < 0) w[3] += strength * (ay / total) * 2;  // bölge yukarıda -> alttan saldır
-  if (dy > 0) w[2] += strength * (ay / total) * 2;  // bölge aşağıda -> yukarıdan saldır
+  if (dx < 0) w[1] += strength * (ax / total) * 2;
+  if (dx > 0) w[0] += strength * (ax / total) * 2;
+  if (dy < 0) w[3] += strength * (ay / total) * 2;
+  if (dy > 0) w[2] += strength * (ay / total) * 2;
 
-  // Sadece bu turda izin verilen yönleri kullan
   let sum = 0;
   const ws = round.cur.sides.map(s => { sum += w[s]; return w[s]; });
   let r = Math.random() * sum;
@@ -187,7 +195,7 @@ function spawnAttack(speed, d, t) {
   const isLine = Math.random() < ATTACK.lineChance;
   const length = isLine ? rand(ATTACK.lineLength[0], ATTACK.lineLength[1]) : ATTACK.dotSize;
   const thick = isLine ? ATTACK.lineThickness : ATTACK.dotSize;
-  const horizontalMove = side < 2; // sol/sağdan gelenler yatay hareket eder
+  const horizontalMove = side < 2;
 
   const w = horizontalMove ? thick : length;
   const h = horizontalMove ? length : thick;
@@ -204,7 +212,6 @@ function spawnAttack(speed, d, t) {
     dist = Math.abs(round.cur.y - y);
   }
 
-  // Saldırı güvenli noktaya ne zaman ulaşır? Ona göre hangi turun bölgesi korunacak
   const ta = t + dist / speed;
   const pad = 0.6 + 140 / speed;
   const A = round.cur, B = round.next;
@@ -214,7 +221,6 @@ function spawnAttack(speed, d, t) {
   } else if (ta > round.end + pad) {
     R = { x1: B.x - half, x2: B.x + half, y1: B.y - half, y2: B.y + half };
   } else {
-    // Geçiş: iki nokta arasındaki tüm alan boş kalır
     R = {
       x1: Math.min(A.x, B.x) - half, x2: Math.max(A.x, B.x) + half,
       y1: Math.min(A.y, B.y) - half, y2: Math.max(A.y, B.y) + half
@@ -229,7 +235,6 @@ function spawnAttack(speed, d, t) {
     if (x === null) return;
   }
 
-  // Saldırı kutuya ne kadar girer? Başta kısa (oyuncu kaçar), sonra tam geçer
   const span = offset + (horizontalMove ? b.width + w : b.height + h) + 30;
   const frac = Math.min(1, rand(lerp(0.35, 1, d), lerp(0.6, 1.25, d)));
 
@@ -247,7 +252,6 @@ function updateAttacks() {
   const rate = Math.min(ATTACK.maxRate, ATTACK.startRate + elapsed * ATTACK.rateGrowth);
   const speed = Math.min(ATTACK.maxSpeed, ATTACK.startSpeed + elapsed * ATTACK.speedGrowth);
 
-  // Yeni tur
   if (t >= round.end) {
     round.cur = round.next;
     round.next = makePlan(d);
@@ -285,14 +289,119 @@ function drawAttacks() {
     ctx.fillRect(a.x, a.y, a.w, a.h);
   }
   ctx.globalAlpha = 1;
-  const hh = safeHalf(Math.min(1, (performance.now() - attackStartTime) / 1000 / ATTACK.rampSeconds));
-  ctx.strokeStyle = 'rgba(0,255,0,0.4)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(round.cur.x - hh, round.cur.y - hh, hh * 2, hh * 2);
+
+  if (DEBUG) {
+    const hh = safeHalf(Math.min(1, (performance.now() - attackStartTime) / 1000 / ATTACK.rampSeconds));
+    ctx.strokeStyle = 'rgba(0,255,0,0.4)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(round.cur.x - hh, round.cur.y - hh, hh * 2, hh * 2);
+  }
 }
 // ===== SALDIRI SİSTEMİ SONU =====
 
+// ===== CAN VE ÇARPIŞMA =====
+const HP = {
+  max: 3,
+  hitbox: 6,            // oyuncu karesi 9px, gerçek hitbox 6px
+  invincibleMs: 1000
+};
+
+let lives = HP.max;
+let invincibleUntil = 0;
+let gameOver = false;
+let gameStartTime = performance.now();
+let survivedSeconds = 0;
+
+function getHitbox() {
+  const off = (player.size - HP.hitbox) / 2;
+  return { x: player.x + off, y: player.y + off, w: HP.hitbox, h: HP.hitbox };
+}
+
+function checkCollisions() {
+  const now = performance.now();
+  if (now < invincibleUntil) return;
+
+  const p = getHitbox();
+  for (let i = attacks.length - 1; i >= 0; i--) {
+    const a = attacks[i];
+    if (p.x < a.x + a.w && p.x + p.w > a.x &&
+        p.y < a.y + a.h && p.y + p.h > a.y) {
+      attacks.splice(i, 1);
+      lives--;
+      invincibleUntil = now + HP.invincibleMs;
+      if (lives <= 0) {
+        gameOver = true;
+        survivedSeconds = (now - gameStartTime) / 1000;
+      }
+      break;
+    }
+  }
+}
+
+function resetGame() {
+  const now = performance.now();
+  lives = HP.max;
+  invincibleUntil = 0;
+  gameOver = false;
+  attacks.length = 0;
+  attackStartTime = now;
+  lastAttackTime = now;
+  spawnAccumulator = 0;
+  gameStartTime = now;
+  initRound();
+
+  player.x = battleBox.x + battleBox.width / 2 - player.size / 2;
+  player.y = battleBox.y + battleBox.height / 2 - player.size / 2;
+}
+
+function drawPlayer() {
+  const now = performance.now();
+  const blinking = now < invincibleUntil && Math.floor(now / 100) % 2 === 0;
+  if (!blinking) {
+    ctx.fillStyle = 'red';
+    ctx.fillRect(player.x, player.y, player.size, player.size);
+  }
+  if (DEBUG) {
+    const p = getHitbox();
+    ctx.strokeStyle = 'white';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(p.x, p.y, p.w, p.h);
+  }
+}
+
+function drawUI() {
+  ctx.textAlign = 'center';
+
+  ctx.font = '18px monospace';
+  ctx.fillStyle = 'red';
+  ctx.fillText('♥'.repeat(Math.max(0, lives)) + '♡'.repeat(HP.max - Math.max(0, lives)),
+               canvas.width / 2, battleBox.y + battleBox.height + 35);
+
+  const secs = gameOver ? survivedSeconds : (performance.now() - gameStartTime) / 1000;
+  ctx.textAlign = 'left';
+  ctx.font = '14px monospace';
+  ctx.fillStyle = 'white';
+  ctx.fillText(`Zeit: ${secs.toFixed(1)}s`, 12, 24);
+  ctx.textAlign = 'center';
+
+  if (gameOver) {
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'red';
+    ctx.font = '36px monospace';
+    ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 20);
+    ctx.fillStyle = 'white';
+    ctx.font = '16px monospace';
+    ctx.fillText(`Du hast ${survivedSeconds.toFixed(1)} Sekunden überlebt`, canvas.width / 2, canvas.height / 2 + 15);
+    ctx.fillText('Enter oder Leertaste: Neustart', canvas.width / 2, canvas.height / 2 + 45);
+  }
+  ctx.font = '20px monospace';
+}
+// ===== CAN VE ÇARPIŞMA SONU =====
+
 function update() {
+  if (gameOver) return;
+
   if (keys['ArrowLeft']) player.x -= player.speed;
   if (keys['ArrowRight']) player.x += player.speed;
   if (keys['ArrowUp']) player.y -= player.speed;
@@ -309,13 +418,13 @@ function update() {
   if (player.y > maxY) player.y = maxY;
 
   updateAttacks();
+  checkCollisions();
 }
 
 function draw() {
   ctx.fillStyle = 'black';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Üst kısma basit bir Boss alanı temsili
   ctx.fillStyle = 'white';
   ctx.font = '20px monospace';
   ctx.textAlign = 'center';
@@ -329,23 +438,21 @@ function draw() {
   ctx.font = '20px monospace';
 
   if (bossImageLoaded) {
-  const imgWidth = 64;
-  const imgHeight = 64;
-  const imgX = (canvas.width - imgWidth) / 2; 
-  const imgY = 90; // Yazının altında, battleBox'ın (y: 220) üstünde
+    const imgWidth = 64;
+    const imgHeight = 64;
+    const imgX = (canvas.width - imgWidth) / 2;
+    const imgY = 90;
+    ctx.drawImage(bossImage, imgX, imgY, imgWidth, imgHeight);
+  }
 
-  ctx.drawImage(bossImage, imgX, imgY, imgWidth, imgHeight);
-}
   ctx.strokeStyle = 'white';
   ctx.lineWidth = battleBox.borderWidth;
   ctx.strokeRect(battleBox.x, battleBox.y, battleBox.width, battleBox.height);
 
   drawAttacks();
-
-  ctx.fillStyle = 'red';
-  ctx.fillRect(player.x, player.y, player.size, player.size);
+  drawPlayer();
+  drawUI();
 }
-
 
 function gameLoop() {
   update();
