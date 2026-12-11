@@ -1,32 +1,62 @@
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
-
+ 
+// ===== BOSS VERİSİ =====
 let bossName = 'BOSS';
-const bossImage = new Image();
-let bossImageLoaded = false;
-
+ 
+// Boss portreleri: normal (sakin), angry (saldırırken), tired (saldırıdan sonra)
+const bossImages = {
+  normal: { img: new Image(), ok: false },
+  angry:  { img: new Image(), ok: false },
+  tired:  { img: new Image(), ok: false }
+};
+ 
+function setBossImages(srcs) {
+  for (const key of Object.keys(bossImages)) {
+    const o = bossImages[key];
+    o.ok = false;
+    const src = srcs[key] || srcs.normal;
+    if (!src) continue;
+    o.img = new Image();
+    o.img.onload = () => { o.ok = true; };
+    o.img.src = src;
+  }
+}
+ 
+function currentPortrait() {
+  const resting = bossPhase === 'fight' && stageIdx >= 0 && stageKind(stageIdx) === 'rest';
+  const key = resting ? 'tired' : bossPhase === 'fight' ? 'angry' : bossPhase === 'tired' ? 'tired' : 'normal';
+  const o = bossImages[key];
+  if (o.ok) return o.img;
+  return bossImages.normal.ok ? bossImages.normal.img : null;
+}
+ 
 let changeAt = 0;
 let bossTimer;
-
-bossImage.onload = () => {
-  bossImageLoaded = true;
-};
-
-function setBossImage(src) {
-  bossImageLoaded = false;
-  bossImage.src = src;
-}
-
+let bossType = 'normal';
+let bossStartAt = Date.now();   // dövüşün (sekansın) gerçek başlangıcı
+ 
+// Boss evresi: none (normal boss) | intro (sakin, hazır bekleniyor) | fight (sinirli) | tired (yorgun) | done
+let bossPhase = 'none';
+let phaseStart = 0;
+let introReady = false;
+const INTRO = { max: 4.5 };   // sn. Space/Enter ile erken başlatılır
+const TIRED_SECONDS = 2;      // saldırıdan sonra yorgun bekleme
+ 
 async function loadBossData() {
   try {
-    const response = await fetch('/api/v1/bosses/random');
+    const forced = new URLSearchParams(location.search).get('boss');
+    const response = await fetch('/api/v1/bosses/random' + (forced ? `?boss=${encodeURIComponent(forced)}` : ''));
     const data = await response.json();
-
+ 
     if (data && data.name) bossName = data.name;
-    if (data && data.image) setBossImage(data.image);
-
+    setBossImages(data.images || { normal: data.image });
+ 
+    bossType = data.type || 'normal';
+ 
     const waitMs = (Number(data.next_change_seconds) || 300) * 1000;
     changeAt = Date.now() + waitMs;
+    startBossIntro();
     clearTimeout(bossTimer);
     bossTimer = setTimeout(loadBossData, waitMs + 500);
   } catch (err) {
@@ -35,9 +65,8 @@ async function loadBossData() {
     bossTimer = setTimeout(loadBossData, 5000);
   }
 }
-
-loadBossData();
-
+ 
+// ===== KUTU VE OYUNCU =====
 const battleBox = {
   x: 185,
   y: 170,
@@ -45,29 +74,32 @@ const battleBox = {
   height: 245,
   borderWidth: 4
 };
-
+ 
 const player = {
   x: battleBox.x + battleBox.width / 2 - 4.5,
   y: battleBox.y + battleBox.height / 2 - 4.5,
   size: 9,
   speed: 4
 };
-
+ 
 const keys = {};
-
+ 
 document.addEventListener('keydown', (e) => {
   if (e.key.startsWith('Arrow') || e.key === ' ') e.preventDefault();
   keys[e.key] = true;
-  if (gameOver && (e.key === 'Enter' || e.key === ' ')) resetGame();
+  if (e.key === 'Enter' || e.key === ' ') {
+    if (gameOver) resetGame();
+    else if (bossPhase === 'intro') introReady = true;
+  }
 });
-
+ 
 document.addEventListener('keyup', (e) => {
   keys[e.key] = false;
 });
-
+ 
 // ===== SALDIRI SİSTEMİ (yönlendirmeli) =====
 const DEBUG = true; // true: yeşil güvenli bölge ve hitbox görünür. Yayında false yap
-
+ 
 const ATTACK = {
   startRate: 1.5,
   maxRate: 8,
@@ -87,16 +119,16 @@ const ATTACK = {
   safeHalfStart: 45,
   safeHalfEnd: 22
 };
-
+ 
 const attacks = [];
 let attackStartTime = performance.now();
 let lastAttackTime = attackStartTime;
 let spawnAccumulator = 0;
-
+ 
 function rand(min, max) { return min + Math.random() * (max - min); }
 function lerp(a, b, t) { return a + (b - a) * t; }
 function safeHalf(d) { return lerp(ATTACK.safeHalfStart, ATTACK.safeHalfEnd, d); }
-
+ 
 // [min, max] aralığında, uzunluğu len olan parçayı [ex1, ex2] bandının DIŞINDA seçer
 function pickOutside(min, max, len, ex1, ex2) {
   const hiA = Math.min(max - len, ex1 - len);
@@ -109,7 +141,7 @@ function pickOutside(min, max, len, ex1, ex2) {
   const r = Math.random() * total;
   return r < lenA ? min + r : loB + (r - lenA);
 }
-
+ 
 // dir > 0: aralığın üst kısmı, dir < 0: alt kısmı, 0: her yer
 function pickAxis(lo, hi, dir) {
   if (hi < lo) return (lo + hi) / 2;
@@ -117,9 +149,9 @@ function pickAxis(lo, hi, dir) {
   if (dir < 0) return rand(lo, lo + (hi - lo) * 0.4);
   return rand(lo, hi);
 }
-
+ 
 let round = null; // makePlan'dan ÖNCE tanımlı olmalı
-
+ 
 // Bir tur planı: hangi yönlerden saldırı gelecek + gizli güvenli nokta
 function makePlan(d) {
   const all = [0, 1, 2, 3]; // 0 sol, 1 sağ, 2 üst, 3 alt
@@ -130,8 +162,7 @@ function makePlan(d) {
   let n = d < 0.15 ? 1 : d < 0.4 ? 2 : 3;
   if (d > 0.8 && Math.random() < 0.4) n = 4;
   const sides = all.slice(0, n);
-
-  // Saldırıların iteceği yön
+ 
   let px = 0, py = 0;
   for (const s of sides) {
     if (s === 0) px++;
@@ -139,11 +170,11 @@ function makePlan(d) {
     if (s === 2) py++;
     if (s === 3) py--;
   }
-
+ 
   const b = battleBox, bw = b.borderWidth, h = safeHalf(d);
   let x = pickAxis(b.x + bw + h, b.x + b.width - bw - h, Math.sign(px));
   let y = pickAxis(b.y + bw + h, b.y + b.height - bw - h, Math.sign(py));
-
+ 
   // Yeni bölge eskisine en fazla 110px uzakta olsun
   if (round) {
     const maxJump = 110;
@@ -152,7 +183,7 @@ function makePlan(d) {
   }
   return { sides, x, y };
 }
-
+ 
 function initRound() {
   round = null;
   round = { cur: makePlan(0), next: null, end: 0 };
@@ -160,24 +191,24 @@ function initRound() {
   round.end = performance.now() / 1000 + ATTACK.roundStart;
 }
 initRound();
-
+ 
 // Oyuncuyu güvenli bölgeye doğru iten yönü ağırlıklı seçer
 function pickSide(d) {
   const px = player.x + player.size / 2;
   const py = player.y + player.size / 2;
   const dx = round.cur.x - px;
   const dy = round.cur.y - py;
-
+ 
   const strength = 1 + 3 * d;
   const w = [0.4, 0.4, 0.4, 0.4];
   const ax = Math.abs(dx), ay = Math.abs(dy);
   const total = ax + ay + 1;
-
+ 
   if (dx < 0) w[1] += strength * (ax / total) * 2;
   if (dx > 0) w[0] += strength * (ax / total) * 2;
   if (dy < 0) w[3] += strength * (ay / total) * 2;
   if (dy > 0) w[2] += strength * (ay / total) * 2;
-
+ 
   let sum = 0;
   const ws = round.cur.sides.map(s => { sum += w[s]; return w[s]; });
   let r = Math.random() * sum;
@@ -187,7 +218,7 @@ function pickSide(d) {
   }
   return round.cur.sides[0];
 }
-
+ 
 function spawnAttack(speed, d, t) {
   const b = battleBox;
   const side = pickSide(d);
@@ -196,11 +227,11 @@ function spawnAttack(speed, d, t) {
   const length = isLine ? rand(ATTACK.lineLength[0], ATTACK.lineLength[1]) : ATTACK.dotSize;
   const thick = isLine ? ATTACK.lineThickness : ATTACK.dotSize;
   const horizontalMove = side < 2;
-
+ 
   const w = horizontalMove ? thick : length;
   const h = horizontalMove ? length : thick;
   const half = safeHalf(d);
-
+ 
   let x, y, vx = 0, vy = 0, dist;
   if (horizontalMove) {
     x = side === 0 ? b.x - offset - w : b.x + b.width + offset;
@@ -211,7 +242,7 @@ function spawnAttack(speed, d, t) {
     vy = side === 2 ? speed : -speed;
     dist = Math.abs(round.cur.y - y);
   }
-
+ 
   const ta = t + dist / speed;
   const pad = 0.6 + 140 / speed;
   const A = round.cur, B = round.next;
@@ -226,7 +257,7 @@ function spawnAttack(speed, d, t) {
       y1: Math.min(A.y, B.y) - half, y2: Math.max(A.y, B.y) + half
     };
   }
-
+ 
   if (horizontalMove) {
     y = pickOutside(b.y, b.y + b.height, h, R.y1, R.y2);
     if (y === null) return;
@@ -234,36 +265,41 @@ function spawnAttack(speed, d, t) {
     x = pickOutside(b.x, b.x + b.width, w, R.x1, R.x2);
     if (x === null) return;
   }
-
+ 
   const span = offset + (horizontalMove ? b.width + w : b.height + h) + 30;
   const frac = Math.min(1, rand(lerp(0.35, 1, d), lerp(0.6, 1.25, d)));
-
+ 
   attacks.push({ x, y, w, h, vx, vy, travel: frac * span, fade: frac < 1 });
 }
-
+ 
 function updateAttacks() {
   const now = performance.now();
   const t = now / 1000;
   const dt = Math.min((now - lastAttackTime) / 1000, 0.05);
   lastAttackTime = now;
-
+ 
   const elapsed = (now - attackStartTime) / 1000;
   const d = Math.min(1, elapsed / ATTACK.rampSeconds);
   const rate = Math.min(ATTACK.maxRate, ATTACK.startRate + elapsed * ATTACK.rateGrowth);
   const speed = Math.min(ATTACK.maxSpeed, ATTACK.startSpeed + elapsed * ATTACK.speedGrowth);
-
+ 
   if (t >= round.end) {
     round.cur = round.next;
     round.next = makePlan(d);
     round.end = t + lerp(ATTACK.roundStart, ATTACK.roundEnd, d);
   }
-
-  spawnAccumulator += rate * dt;
+ 
+  // Özel boss sekansı sürerken normal saldırılar azalır / kapanır
+  const resting = bossPhase === 'fight' && stageIdx >= 0 && stageKind(stageIdx) === 'rest';
+  const atkMul = resting ? 0
+               : bossPhase === 'fight' ? BOSSFIGHT.normalAttackMultiplier
+               : (bossPhase === 'intro' || bossPhase === 'tired') ? 0 : 1;
+  spawnAccumulator += rate * dt * atkMul;
   while (spawnAccumulator >= 1) {
     spawnAttack(speed, d, t);
     spawnAccumulator -= 1;
   }
-
+ 
   const b = battleBox;
   const margin = 30;
   for (let i = attacks.length - 1; i >= 0; i--) {
@@ -271,7 +307,7 @@ function updateAttacks() {
     a.x += a.vx * dt;
     a.y += a.vy * dt;
     a.travel -= Math.hypot(a.vx, a.vy) * dt;
-
+ 
     if (
       a.travel <= 0 ||
       a.x > b.x + b.width + margin || a.x + a.w < b.x - margin ||
@@ -281,15 +317,15 @@ function updateAttacks() {
     }
   }
 }
-
+ 
 function drawAttacks() {
-  ctx.fillStyle = 'white';
   for (const a of attacks) {
     ctx.globalAlpha = a.fade ? Math.max(0, Math.min(1, a.travel / 25)) : 1;
+    ctx.fillStyle = a.c || 'white';
     ctx.fillRect(a.x, a.y, a.w, a.h);
   }
   ctx.globalAlpha = 1;
-
+ 
   if (DEBUG) {
     const hh = safeHalf(Math.min(1, (performance.now() - attackStartTime) / 1000 / ATTACK.rampSeconds));
     ctx.strokeStyle = 'rgba(0,255,0,0.4)';
@@ -298,46 +334,50 @@ function drawAttacks() {
   }
 }
 // ===== SALDIRI SİSTEMİ SONU =====
-
+ 
 // ===== CAN VE ÇARPIŞMA =====
 const HP = {
   max: 3,
   hitbox: 6,            // oyuncu karesi 9px, gerçek hitbox 6px
   invincibleMs: 1000
 };
-
+ 
 let lives = HP.max;
 let invincibleUntil = 0;
 let gameOver = false;
 let gameStartTime = performance.now();
 let survivedSeconds = 0;
-
+ 
 function getHitbox() {
   const off = (player.size - HP.hitbox) / 2;
   return { x: player.x + off, y: player.y + off, w: HP.hitbox, h: HP.hitbox };
 }
-
+ 
+function hurtPlayer(now) {
+  lives--;
+  invincibleUntil = now + HP.invincibleMs;
+  if (lives <= 0) {
+    gameOver = true;
+    survivedSeconds = (now - gameStartTime) / 1000;
+  }
+}
+ 
 function checkCollisions() {
   const now = performance.now();
   if (now < invincibleUntil) return;
-
+ 
   const p = getHitbox();
   for (let i = attacks.length - 1; i >= 0; i--) {
     const a = attacks[i];
     if (p.x < a.x + a.w && p.x + p.w > a.x &&
         p.y < a.y + a.h && p.y + p.h > a.y) {
       attacks.splice(i, 1);
-      lives--;
-      invincibleUntil = now + HP.invincibleMs;
-      if (lives <= 0) {
-        gameOver = true;
-        survivedSeconds = (now - gameStartTime) / 1000;
-      }
+      hurtPlayer(now);
       break;
     }
   }
 }
-
+ 
 function resetGame() {
   const now = performance.now();
   lives = HP.max;
@@ -349,11 +389,13 @@ function resetGame() {
   spawnAccumulator = 0;
   gameStartTime = now;
   initRound();
-
+  startBossIntro();
+  lastBossT = now;
+ 
   player.x = battleBox.x + battleBox.width / 2 - player.size / 2;
   player.y = battleBox.y + battleBox.height / 2 - player.size / 2;
 }
-
+ 
 function drawPlayer() {
   const now = performance.now();
   const blinking = now < invincibleUntil && Math.floor(now / 100) % 2 === 0;
@@ -368,22 +410,22 @@ function drawPlayer() {
     ctx.strokeRect(p.x, p.y, p.w, p.h);
   }
 }
-
+ 
 function drawUI() {
   ctx.textAlign = 'center';
-
+ 
   ctx.font = '18px monospace';
   ctx.fillStyle = 'red';
   ctx.fillText('♥'.repeat(Math.max(0, lives)) + '♡'.repeat(HP.max - Math.max(0, lives)),
                canvas.width / 2, battleBox.y + battleBox.height + 35);
-
+ 
   const secs = gameOver ? survivedSeconds : (performance.now() - gameStartTime) / 1000;
   ctx.textAlign = 'left';
   ctx.font = '14px monospace';
   ctx.fillStyle = 'white';
   ctx.fillText(`Zeit: ${secs.toFixed(1)}s`, 12, 24);
   ctx.textAlign = 'center';
-
+ 
   if (gameOver) {
     ctx.fillStyle = 'rgba(0,0,0,0.75)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -398,66 +440,477 @@ function drawUI() {
   ctx.font = '20px monospace';
 }
 // ===== CAN VE ÇARPIŞMA SONU =====
-
+ 
+// ===== BOSS SEKANSLARI =====
+const BOSSFIGHT = {
+  normalAttackMultiplier: 0,            // 0 = normal saldırılar kapalı, 0.2 = %20
+  robot: [15, 5, 5, 5, 2, 15, 5, 5, 5], // füze 15 + 3 lazer x5, 2 sn YORGUN MOLA, tekrar = 62 sn
+  cloud: [20, 20, 20]                   // yağmur+rüzgar, şimşek, hortum = 60 sn
+};
+const BOLT_PERIOD = 4.5;  // şimşek turları arası (uyarı 3 + çakma 1 + boşluk 0.5)
+const TORNADO = { radius: 24, grow: 2, pullStart: 0.8, pullEnd: 2.4 };
+const MISSILE = { speed: 95, turn: 1.7, interval: 3, max: 5, hitRadius: 7, blastRadius: 34, blastTime: 0.4 };
+const BEAM = {
+  warn: 3, fire: 1,
+  robot: { count: 3, thick: 34, color: '#ff3b3b' },
+  cloud: { count: 4, thick: 26, color: '#ffe94d', orient: 'col', bolt: true }
+};
+const RAIN = { rate: 14, speed: 160, color: '#6ab7ff' };
+const WIND = 1.1; // piksel/kare
+ 
+const missiles = [];
+const explosions = [];
+const beams = [];
+const bossFx = { wind: 0, pullX: 0, pullY: 0, stageLeft: 99, fightLeft: 0 };
+const tornado = { active: false, x: 0, y: 0, r: 0, spin: 0 };
+let stageIdx = -2;      // -2: başlamadı, -1: sekans aktif değil, 0+: aşama
+let beamRound = -1;
+let missileTimer = 0;
+let rainAcc = 0;
+let lastBossT = performance.now();
+ 
+function resetBossState() {
+  missiles.length = 0;
+  explosions.length = 0;
+  beams.length = 0;
+  stageIdx = -2;
+  beamRound = -1;
+  bossFx.wind = 0;
+  bossFx.pullX = 0;
+  bossFx.pullY = 0;
+  tornado.active = false;
+}
+ 
+function startBossIntro() {
+  resetBossState();
+  introReady = false;
+  const stages = BOSSFIGHT[bossType];
+  if (!stages) { bossPhase = 'none'; return; }
+  const total = stages.reduce((a, b) => a + b, 0);
+  const timeLeft = (changeAt - Date.now()) / 1000;
+  // Slot bitmeye yakınsa sekansa başlama (boss değişmeden bitmez)
+  if (changeAt && timeLeft < INTRO.max + total + TIRED_SECONDS) { bossPhase = 'none'; return; }
+  bossPhase = 'intro';
+  phaseStart = Date.now();
+}
+ 
+function getStage(t, stages) {
+  let acc = 0;
+  for (let i = 0; i < stages.length; i++) {
+    if (t < acc + stages[i]) return { i, t: t - acc, dur: stages[i] };
+    acc += stages[i];
+  }
+  return null;
+}
+ 
+function stageKind(i) {
+  if (bossType === 'cloud') return ['rain', 'bolt', 'tornado'][i];
+  return ['missile', 'beam', 'beam', 'beam', 'rest', 'missile', 'beam', 'beam', 'beam'][i];
+}
+ 
+function beamRect(bm) {
+  const b = battleBox, bw = b.borderWidth;
+  if (bm.orient === 'row') return { x: b.x + bw, y: bm.pos - bm.thick / 2, w: b.width - 2 * bw, h: bm.thick };
+  return { x: bm.pos - bm.thick / 2, y: b.y + bw, w: bm.thick, h: b.height - 2 * bw };
+}
+ 
+function spawnBeams(startAbs) {
+  const cfg = bossType === 'cloud' ? BEAM.cloud : BEAM.robot;
+  const b = battleBox, bw = b.borderWidth;
+  const pcx = player.x + player.size / 2, pcy = player.y + player.size / 2;
+  const placed = [];
+  for (let n = 0; n < cfg.count; n++) {
+    for (let tries = 0; tries < 30; tries++) {
+      const orient = cfg.orient || (Math.random() < 0.5 ? 'row' : 'col');
+      const lo = (orient === 'row' ? b.y : b.x) + bw + cfg.thick / 2;
+      const hi = (orient === 'row' ? b.y + b.height : b.x + b.width) - bw - cfg.thick / 2;
+      // ilk çizgi oyuncunun bulunduğu yere nişan alır
+      let pos = (n === 0 && tries < 10) ? (orient === 'row' ? pcy : pcx) : rand(lo, hi);
+      pos = Math.max(lo, Math.min(hi, pos));
+      if (placed.some(p => p.orient === orient && Math.abs(p.pos - pos) < cfg.thick + 24)) continue;
+      placed.push({ orient, pos, thick: cfg.thick, start: startAbs, color: cfg.color, bolt: !!cfg.bolt });
+      break;
+    }
+  }
+  beams.push(...placed);
+}
+ 
+function spawnMissile() {
+  const b = battleBox;
+  const side = Math.floor(Math.random() * 4);
+  let x, y;
+  if (side === 0) { x = b.x - 15; y = rand(b.y, b.y + b.height); }
+  else if (side === 1) { x = b.x + b.width + 15; y = rand(b.y, b.y + b.height); }
+  else if (side === 2) { x = rand(b.x, b.x + b.width); y = b.y - 15; }
+  else { x = rand(b.x, b.x + b.width); y = b.y + b.height + 15; }
+  const ang = Math.atan2(player.y - y, player.x - x);
+  missiles.push({ x, y, ang });
+}
+ 
+function explodeMissiles() {
+  for (const m of missiles) explosions.push({ x: m.x, y: m.y, age: 0, harm: true });
+  missiles.length = 0;
+}
+ 
+function updateBoss() {
+  const nowP = performance.now();
+  const dt = Math.min((nowP - lastBossT) / 1000, 0.05);
+  lastBossT = nowP;
+  bossFx.wind = 0;
+  bossFx.pullX = 0;
+  bossFx.pullY = 0;
+ 
+  const nowMs = Date.now();
+  const stages = BOSSFIGHT[bossType];
+ 
+  // Evre geçişleri: intro -> fight -> tired -> done
+  if (bossPhase === 'intro' && (introReady || (nowMs - phaseStart) / 1000 > INTRO.max)) {
+    bossPhase = 'fight';
+    bossStartAt = nowMs;
+  }
+  if (bossPhase === 'tired' && (nowMs - phaseStart) / 1000 > TIRED_SECONDS) {
+    bossPhase = 'done';
+  }
+  const ft = (nowMs - bossStartAt) / 1000;
+  let st = null;
+  if (bossPhase === 'fight' && stages) {
+    st = getStage(ft, stages);
+    if (!st) { bossPhase = 'tired'; phaseStart = nowMs; }
+  }
+  const idx = st ? st.i : -1;
+  const kind = st ? stageKind(st.i) : null;
+ 
+  // Aşama değişti
+  if (idx !== stageIdx) {
+    if (stageIdx >= 0 && bossType === 'robot' && stageKind(stageIdx) === 'missile') explodeMissiles();
+    stageIdx = idx;
+    tornado.active = false;
+    beamRound = -1;
+    if (kind === 'missile') missileTimer = MISSILE.interval;
+    if (kind === 'rain') rainAcc = 0;
+    if (kind === 'beam') spawnBeams(nowMs - st.t * 1000);
+  }
+ 
+  if (st) {
+    bossFx.stageLeft = st.dur - st.t;
+    bossFx.fightLeft = stages.reduce((a, b) => a + b, 0) - ft;
+    const b = battleBox, bw = b.borderWidth;
+ 
+    // ROBOT: güdümlü füzeler
+    if (kind === 'missile') {
+      missileTimer += dt;
+      if (missileTimer >= MISSILE.interval && missiles.length < MISSILE.max && st.t < st.dur - 1) {
+        spawnMissile();
+        missileTimer = 0;
+      }
+    }
+ 
+    // BULUT: yağmur + rüzgar
+    if (kind === 'rain') {
+      rainAcc += RAIN.rate * dt;
+      while (rainAcc >= 1) {
+        rainAcc -= 1;
+        attacks.push({
+          x: rand(b.x + bw, b.x + b.width - bw - 2), y: b.y - 12, w: 2, h: 9,
+          vx: 0, vy: RAIN.speed, travel: b.height + 40, fade: false, c: RAIN.color
+        });
+      }
+      bossFx.wind = [1, -1, 1, -1][Math.floor(st.t / 5) % 4] * WIND;
+    }
+ 
+    // BULUT: şimşek turları
+    if (kind === 'bolt') {
+      const r = Math.floor(st.t / BOLT_PERIOD);
+      if (r !== beamRound && st.t < st.dur - BOLT_PERIOD) {
+        beamRound = r;
+        spawnBeams(nowMs - (st.t - r * BOLT_PERIOD) * 1000);
+      }
+    }
+ 
+    // BULUT: hortum
+    if (kind === 'tornado') {
+      tornado.active = true;
+      tornado.x = b.x + b.width / 2;
+      tornado.y = b.y + b.height / 2;
+      tornado.r = TORNADO.radius * Math.min(1, st.t / TORNADO.grow);
+      tornado.spin += dt * 8;
+ 
+      // İlk 2 sn çekmez, sonra güç yavaşça artar
+      if (st.t > TORNADO.grow) {
+        const k = (st.t - TORNADO.grow) / (st.dur - TORNADO.grow);
+        const strength = lerp(TORNADO.pullStart, TORNADO.pullEnd, k);
+        const dx = tornado.x - (player.x + player.size / 2);
+        const dy = tornado.y - (player.y + player.size / 2);
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1) {
+          const f = Math.min(1, dist / 12); // merkezde titremesin
+          bossFx.pullX = (dx / dist) * strength * f;
+          bossFx.pullY = (dy / dist) * strength * f;
+        }
+      }
+    }
+  }
+ 
+  // Füzeleri güdümle
+  const px = player.x + player.size / 2, py = player.y + player.size / 2;
+  for (const m of missiles) {
+    let diff = Math.atan2(py - m.y, px - m.x) - m.ang;
+    while (diff > Math.PI) diff -= 2 * Math.PI;
+    while (diff < -Math.PI) diff += 2 * Math.PI;
+    const maxTurn = MISSILE.turn * dt;
+    m.ang += Math.max(-maxTurn, Math.min(maxTurn, diff));
+    m.x += Math.cos(m.ang) * MISSILE.speed * dt;
+    m.y += Math.sin(m.ang) * MISSILE.speed * dt;
+  }
+ 
+  for (let i = explosions.length - 1; i >= 0; i--) {
+    explosions[i].age += dt;
+    if (explosions[i].age > MISSILE.blastTime) explosions.splice(i, 1);
+  }
+  for (let i = beams.length - 1; i >= 0; i--) {
+    if ((nowMs - beams[i].start) / 1000 > BEAM.warn + BEAM.fire + 0.3) beams.splice(i, 1);
+  }
+}
+ 
+function checkBossHits() {
+  const now = performance.now();
+  if (gameOver || now < invincibleUntil) return;
+  const p = getHitbox();
+  const pcx = p.x + p.w / 2, pcy = p.y + p.h / 2;
+  const nowMs = Date.now();
+ 
+  // Hortum
+  if (tornado.active && tornado.r > 0 &&
+      Math.hypot(tornado.x - pcx, tornado.y - pcy) < tornado.r + p.w / 2) {
+    hurtPlayer(now);
+    return;
+  }
+ 
+  // Lazer / şimşek (sadece dolu olduğu 1 sn boyunca)
+  for (const bm of beams) {
+    const t = (nowMs - bm.start) / 1000;
+    if (t >= BEAM.warn && t < BEAM.warn + BEAM.fire) {
+      const r = beamRect(bm);
+      if (p.x < r.x + r.w && p.x + p.w > r.x && p.y < r.y + r.h && p.y + p.h > r.y) {
+        hurtPlayer(now);
+        return;
+      }
+    }
+  }
+ 
+  // Füze çarpması
+  for (let i = 0; i < missiles.length; i++) {
+    const m = missiles[i];
+    if (Math.hypot(m.x - pcx, m.y - pcy) < MISSILE.hitRadius) {
+      explosions.push({ x: m.x, y: m.y, age: 0, harm: false });
+      missiles.splice(i, 1);
+      hurtPlayer(now);
+      return;
+    }
+  }
+ 
+  // Patlama alanı
+  for (const e of explosions) {
+    if (!e.harm) continue;
+    const r = MISSILE.blastRadius * Math.min(1, e.age / 0.15);
+    if (Math.hypot(e.x - pcx, e.y - pcy) < r + p.w / 2) {
+      hurtPlayer(now);
+      return;
+    }
+  }
+}
+ 
+function drawBeams() {
+  const nowMs = Date.now();
+  for (const bm of beams) {
+    const t = (nowMs - bm.start) / 1000;
+    const r = beamRect(bm);
+    if (t < BEAM.warn) {
+      // UYARI: yanıp sönen yarı saydam alan + kesikli çerçeve
+      const blink = Math.floor(t * 8) % 2 === 0 ? 1 : 0.6;
+      ctx.globalAlpha = (0.08 + 0.17 * (t / BEAM.warn)) * blink;
+      ctx.fillStyle = bm.color;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = bm.color;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+      ctx.setLineDash([]);
+    } else if (t < BEAM.warn + BEAM.fire) {
+      // SALDIRI: tamamen dolu
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = bm.color;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.fillStyle = 'white';
+      if (bm.orient === 'row') ctx.fillRect(r.x, r.y + r.h / 2 - 3, r.w, 6);
+      else ctx.fillRect(r.x + r.w / 2 - 3, r.y, 6, r.h);
+      if (bm.bolt) {
+        ctx.strokeStyle = 'white';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        const cx = r.x + r.w / 2;
+        ctx.moveTo(cx, r.y);
+        for (let y = r.y + 20; y < r.y + r.h; y += 20) ctx.lineTo(cx + rand(-8, 8), y);
+        ctx.stroke();
+      }
+    } else {
+      // sönme
+      ctx.globalAlpha = Math.max(0, 1 - (t - BEAM.warn - BEAM.fire) / 0.3);
+      ctx.fillStyle = bm.color;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+ 
+function drawBoss() {
+  drawBeams();
+ 
+  // Hortum
+  if (tornado.active && tornado.r > 0) {
+    ctx.save();
+    ctx.translate(tornado.x, tornado.y);
+    ctx.fillStyle = 'rgba(120,130,150,0.35)';
+    ctx.beginPath();
+    ctx.arc(0, 0, tornado.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#cfd8e3';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      const dir = i % 2 ? -1 : 1;
+      const a0 = tornado.spin * dir + i * 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, tornado.r * (1 - i * 0.28), a0, a0 + Math.PI * 1.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+ 
+  // Füzeler
+  for (const m of missiles) {
+    const blink = bossFx.stageLeft < 2 && Math.floor(performance.now() / 100) % 2 === 0;
+    ctx.save();
+    ctx.translate(m.x, m.y);
+    ctx.rotate(m.ang);
+    ctx.fillStyle = blink ? '#ff2020' : '#ff9a1f';
+    ctx.beginPath();
+    ctx.moveTo(7, 0);
+    ctx.lineTo(-5, -4);
+    ctx.lineTo(-5, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+ 
+  // Patlamalar
+  for (const e of explosions) {
+    const k = e.age / MISSILE.blastTime;
+    const r = (e.harm ? MISSILE.blastRadius : 14) * Math.min(1, e.age / 0.15);
+    ctx.globalAlpha = Math.max(0, 1 - k);
+    ctx.fillStyle = '#ffb347';
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+ 
+  ctx.textAlign = 'center';
+  if (bossPhase === 'intro') {
+    const left = Math.max(0, Math.ceil(INTRO.max - (Date.now() - phaseStart) / 1000));
+    ctx.font = '14px monospace';
+    ctx.fillStyle = 'white';
+    ctx.fillText('Drücke LEERTASTE oder ENTER', canvas.width / 2, battleBox.y + battleBox.height / 2 - 4);
+    ctx.fillText(`Start in ${left}s`, canvas.width / 2, battleBox.y + battleBox.height / 2 + 18);
+  }
+  if (bossFx.wind !== 0) {
+    ctx.font = '12px monospace';
+    ctx.fillStyle = '#6ab7ff';
+    ctx.fillText(bossFx.wind > 0 ? '>>> WIND >>>' : '<<< WIND <<<', canvas.width / 2, battleBox.y + battleBox.height + 58);
+  }
+  if (stageIdx >= 0) {
+    const left = Math.max(0, Math.ceil(bossFx.fightLeft));
+    ctx.textAlign = 'left';
+    ctx.font = '14px monospace';
+    ctx.fillStyle = '#ff9a1f';
+    ctx.fillText(`Boss: ${left}s`, 12, 44);
+    ctx.textAlign = 'center';
+  }
+  ctx.font = '20px monospace';
+}
+// ===== BOSS SEKANSLARI SONU =====
+ 
+// ===== ANA DÖNGÜ =====
 function update() {
   if (gameOver) return;
-
+ 
   if (keys['ArrowLeft']) player.x -= player.speed;
   if (keys['ArrowRight']) player.x += player.speed;
   if (keys['ArrowUp']) player.y -= player.speed;
   if (keys['ArrowDown']) player.y += player.speed;
-
+ 
+  // Rüzgar ve hortum çekimi
+  player.x += bossFx.wind + bossFx.pullX;
+  player.y += bossFx.pullY;
+ 
   const minX = battleBox.x + battleBox.borderWidth;
   const maxX = battleBox.x + battleBox.width - battleBox.borderWidth - player.size;
   const minY = battleBox.y + battleBox.borderWidth;
   const maxY = battleBox.y + battleBox.height - battleBox.borderWidth - player.size;
-
+ 
   if (player.x < minX) player.x = minX;
   if (player.x > maxX) player.x = maxX;
   if (player.y < minY) player.y = minY;
   if (player.y > maxY) player.y = maxY;
-
+ 
   updateAttacks();
+  updateBoss();
   checkCollisions();
+  checkBossHits();
 }
-
+ 
 function draw() {
   ctx.fillStyle = 'black';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-
+ 
   ctx.fillStyle = 'white';
   ctx.font = '20px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(bossName, canvas.width / 2, 100);
-
-  const remaining = Math.max(0, Math.ceil((changeAt - Date.now()) / 1000));
-  const min = Math.floor(remaining / 60);
-  const sec = String(remaining % 60).padStart(2, '0');
-  ctx.font = '14px monospace';
-  ctx.fillText(`Nächster Boss in ${min}:${sec}`, canvas.width / 2, 40);
-  ctx.font = '20px monospace';
-
-  if (bossImageLoaded) {
-    const imgWidth = 64;
-    const imgHeight = 64;
-    const imgX = (canvas.width - imgWidth) / 2;
-    const imgY = 90;
-    ctx.drawImage(bossImage, imgX, imgY, imgWidth, imgHeight);
+  ctx.fillText(bossName, canvas.width / 2, 66);
+ 
+  // Geri sayım sekans sırasında gizli, sekanstan sonra başlar (5 dk sekans HARİÇ)
+  if (bossPhase === 'none' || bossPhase === 'done') {
+    const remaining = Math.max(0, Math.ceil((changeAt - Date.now()) / 1000));
+    const min = Math.floor(remaining / 60);
+    const sec = String(remaining % 60).padStart(2, '0');
+    ctx.font = '14px monospace';
+    ctx.fillText(`Nächster Boss in ${min}:${sec}`, canvas.width / 2, 40);
+    ctx.font = '20px monospace';
   }
-
+ 
+  const portrait = currentPortrait();
+  if (portrait) {
+    const H = 88;
+    const W = portrait.width / portrait.height * H;
+    ctx.drawImage(portrait, (canvas.width - W) / 2, 74, W, H);
+  }
+ 
   ctx.strokeStyle = 'white';
   ctx.lineWidth = battleBox.borderWidth;
   ctx.strokeRect(battleBox.x, battleBox.y, battleBox.width, battleBox.height);
-
+ 
   drawAttacks();
+  drawBoss();
   drawPlayer();
   drawUI();
 }
-
+ 
 function gameLoop() {
   update();
   draw();
   requestAnimationFrame(gameLoop);
 }
-
+ 
+loadBossData();
 gameLoop();
+ 
