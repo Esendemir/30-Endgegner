@@ -464,7 +464,9 @@ const BEAM = {
   robot: { count: 3, thick: 34, color: '#ff3b3b' },
   cloud: { count: 4, thick: 26, color: '#ffe94d', orient: 'col', bolt: true }
 };
-const RAIN = { rate: 14, speed: 160, color: '#6ab7ff' };
+const RAIN = { rateStart: 3, rateEnd: 10, speed: 160, slant: 45, color: '#6ab7ff' }; // yağmur sn'de 3'ten 10'a artar, rüzgar yönüne eğilir
+const windParts = [];   // rüzgar çizgileri (animasyon)
+let windAcc = 0;
 const WIND = 1.1; // piksel/kare
  
 const missiles = [];
@@ -488,6 +490,7 @@ function resetBossState() {
   bossFx.pullX = 0;
   bossFx.pullY = 0;
   tornado.active = false;
+  windParts.length = 0;
 }
  
 function startBossIntro() {
@@ -621,15 +624,20 @@ function updateBoss() {
  
     // BULUT: yağmur + rüzgar
     if (kind === 'rain') {
-      rainAcc += RAIN.rate * dt;
+      const dir = [1, -1, 1, -1][Math.floor(st.t / 5) % 4];
+      bossFx.wind = dir * WIND;
+ 
+      // Yağmur sona doğru artar ve rüzgarın yönüne eğilir
+      const rate = lerp(RAIN.rateStart, RAIN.rateEnd, st.t / st.dur);
+      rainAcc += rate * dt;
       while (rainAcc >= 1) {
         rainAcc -= 1;
+        const x0 = dir > 0 ? rand(b.x - 28, b.x + b.width - bw - 2) : rand(b.x + bw, b.x + b.width + 28);
         attacks.push({
-          x: rand(b.x + bw, b.x + b.width - bw - 2), y: b.y - 12, w: 2, h: 9,
-          vx: 0, vy: RAIN.speed, travel: b.height + 40, fade: false, c: RAIN.color
+          x: x0, y: b.y - 12, w: 2, h: 9,
+          vx: dir * RAIN.slant, vy: RAIN.speed, travel: b.height + 40, fade: false, c: RAIN.color
         });
       }
-      bossFx.wind = [1, -1, 1, -1][Math.floor(st.t / 5) % 4] * WIND;
     }
  
     // BULUT: şimşek turları
@@ -675,6 +683,29 @@ function updateBoss() {
     m.ang += Math.max(-maxTurn, Math.min(maxTurn, diff));
     m.x += Math.cos(m.ang) * MISSILE.speed * dt;
     m.y += Math.sin(m.ang) * MISSILE.speed * dt;
+  }
+ 
+  // Rüzgar çizgileri: rüzgar yönünde akar
+  {
+    const b = battleBox;
+    if (bossFx.wind !== 0) {
+      const dir = Math.sign(bossFx.wind);
+      windAcc += 26 * dt;
+      while (windAcc >= 1) {
+        windAcc -= 1;
+        windParts.push({
+          x: dir > 0 ? b.x - 40 : b.x + b.width + 40,
+          y: rand(b.y - 15, b.y + b.height + 15),
+          len: rand(22, 60),
+          v: dir * rand(280, 460)
+        });
+      }
+    }
+    for (let i = windParts.length - 1; i >= 0; i--) {
+      const p = windParts[i];
+      p.x += p.v * dt;
+      if (p.x < b.x - 90 || p.x > b.x + b.width + 90) windParts.splice(i, 1);
+    }
   }
  
   for (let i = explosions.length - 1; i >= 0; i--) {
@@ -778,8 +809,46 @@ function drawBeams() {
   ctx.globalAlpha = 1;
 }
  
+function drawWind() {
+  const b = battleBox;
+ 
+  // Akan rüzgar çizgileri
+  ctx.strokeStyle = '#bfe4ff';
+  ctx.lineWidth = 1;
+  for (const p of windParts) {
+    const tail = p.v > 0 ? -p.len : p.len;
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x + tail, p.y);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+ 
+  // Rüzgarın geldiği taraftaki okların akışı
+  if (bossFx.wind !== 0) {
+    const dir = Math.sign(bossFx.wind);
+    const cx = dir > 0 ? b.x - 40 : b.x + b.width + 40;
+    const cy = b.y + b.height / 2;
+    const ph = (performance.now() / 500) % 1;
+    ctx.strokeStyle = '#6ab7ff';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 3; i++) {
+      const x0 = cx + dir * ((i + ph) * 11 - 6);
+      ctx.globalAlpha = Math.max(0, 0.9 - ((i + ph) / 3) * 0.9);
+      ctx.beginPath();
+      ctx.moveTo(x0 - dir * 6, cy - 14);
+      ctx.lineTo(x0, cy);
+      ctx.lineTo(x0 - dir * 6, cy + 14);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+ 
 function drawBoss() {
   drawBeams();
+  drawWind();
  
   // Hortum
   if (tornado.active && tornado.r > 0) {
@@ -938,4 +1007,3 @@ function gameLoop() {
  
 loadBossData();
 gameLoop();
- 
