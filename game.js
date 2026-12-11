@@ -458,7 +458,7 @@ const BOSSFIGHT = {
 };
 const BOLT_PERIOD = 4.5;  // şimşek turları arası (uyarı 3 + çakma 1 + boşluk 0.5)
 const TORNADO = { radius: 24, grow: 2, pullStart: 0.8, pullEnd: 2.4 };
-const MISSILE = { speed: 95, turn: 1.7, interval: 3, max: 5, hitRadius: 7, blastRadius: 34, blastTime: 0.4 };
+const MISSILE = { speed: 155, turn: 1.7, interval: 3, max: 5, hitRadius: 7, blastRadius: 34, blastTime: 0.4 };
 const BEAM = {
   warn: 3, fire: 1,
   robot: { count: 3, thick: 34, color: '#ff3b3b' },
