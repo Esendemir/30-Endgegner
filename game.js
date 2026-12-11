@@ -15,10 +15,16 @@ function setBossImages(srcs) {
   for (const key of Object.keys(bossImages)) {
     const o = bossImages[key];
     o.ok = false;
+    o.failed = false;
     const src = srcs[key] || srcs.normal;
+    o.src = src || '';
     if (!src) continue;
     o.img = new Image();
     o.img.onload = () => { o.ok = true; };
+    o.img.onerror = () => {
+      o.failed = true;
+      console.warn('Bild konnte nicht geladen werden:', src);
+    };
     o.img.src = src;
   }
 }
@@ -42,6 +48,8 @@ let phaseStart = 0;
 let introReady = false;
 const INTRO = { max: 4.5 };   // sn. Space/Enter ile erken başlatılır
 const TIRED_SECONDS = 2;      // saldırıdan sonra yorgun bekleme
+const WARMUP_SECONDS = 60;    // oyun başında ilk 1 dk sadece normal saldırılar (boss sekansı yok)
+let runStartMs = Date.now();  // mevcut denemenin başlangıcı
  
 async function loadBossData() {
   try {
@@ -98,7 +106,7 @@ document.addEventListener('keyup', (e) => {
 });
  
 // ===== SALDIRI SİSTEMİ (yönlendirmeli) =====
-const DEBUG = true; // true: yeşil güvenli bölge ve hitbox görünür. Yayında false yap
+const DEBUG = false; // true: yeşil güvenli bölge ve hitbox görünür. Yayında false yap
  
 const ATTACK = {
   startRate: 1.5,
@@ -388,6 +396,7 @@ function resetGame() {
   lastAttackTime = now;
   spawnAccumulator = 0;
   gameStartTime = now;
+  runStartMs = Date.now();
   initRound();
   startBossIntro();
   lastBossT = now;
@@ -486,6 +495,8 @@ function startBossIntro() {
   introReady = false;
   const stages = BOSSFIGHT[bossType];
   if (!stages) { bossPhase = 'none'; return; }
+  // İlk dakika ısınma: boss geldiyse bile sekans ısınma bitince başlar
+  if (Date.now() - runStartMs < WARMUP_SECONDS * 1000) { bossPhase = 'warmup'; return; }
   const total = stages.reduce((a, b) => a + b, 0);
   const timeLeft = (changeAt - Date.now()) / 1000;
   // Slot bitmeye yakınsa sekansa başlama (boss değişmeden bitmez)
@@ -563,7 +574,10 @@ function updateBoss() {
   const nowMs = Date.now();
   const stages = BOSSFIGHT[bossType];
  
-  // Evre geçişleri: intro -> fight -> tired -> done
+  // Evre geçişleri: warmup -> intro -> fight -> tired -> done
+  if (bossPhase === 'warmup' && nowMs - runStartMs >= WARMUP_SECONDS * 1000) {
+    startBossIntro();
+  }
   if (bossPhase === 'intro' && (introReady || (nowMs - phaseStart) / 1000 > INTRO.max)) {
     bossPhase = 'fight';
     bossStartAt = nowMs;
@@ -879,7 +893,12 @@ function draw() {
   ctx.fillText(bossName, canvas.width / 2, 66);
  
   // Geri sayım sekans sırasında gizli, sekanstan sonra başlar (5 dk sekans HARİÇ)
-  if (bossPhase === 'none' || bossPhase === 'done') {
+  if (bossPhase === 'warmup' && bossType !== 'normal') {
+    const left = Math.max(0, Math.ceil(WARMUP_SECONDS - (Date.now() - runStartMs) / 1000));
+    ctx.font = '14px monospace';
+    ctx.fillText(`Aufwärmen... Boss-Kampf in ${left}s`, canvas.width / 2, 40);
+    ctx.font = '20px monospace';
+  } else if (bossPhase === 'none' || bossPhase === 'done' || bossPhase === 'warmup') {
     const remaining = Math.max(0, Math.ceil((changeAt - Date.now()) / 1000));
     const min = Math.floor(remaining / 60);
     const sec = String(remaining % 60).padStart(2, '0');
@@ -893,6 +912,12 @@ function draw() {
     const H = 88;
     const W = portrait.width / portrait.height * H;
     ctx.drawImage(portrait, (canvas.width - W) / 2, 74, W, H);
+  } else if (DEBUG && bossImages.normal.failed) {
+    ctx.font = '12px monospace';
+    ctx.fillStyle = '#ff5555';
+    ctx.fillText('Bild fehlt: ' + bossImages.normal.src, canvas.width / 2, 120);
+    ctx.fillStyle = 'white';
+    ctx.font = '20px monospace';
   }
  
   ctx.strokeStyle = 'white';

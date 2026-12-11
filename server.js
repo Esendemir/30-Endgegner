@@ -45,37 +45,74 @@ const bosses = [
   { id: 30, name: "Endgegner", duration_seconds: 120 }
 ];
  
-// Her boss arası 5 dakika, boss sekansının süresi HARİÇ.
-// Özel boss'ların süresi = 5 dk + sekans süresi (sequence_seconds).
+// Her boss arası 3 dakika, boss sekansının süresi HARİÇ.
+// Özel boss'ların süresi = 3 dk + sekans süresi (sequence_seconds).
 // sequence_seconds = istemcideki giriş (4.5) + sekans süresi + yorgun evre (2), yukarı yuvarlanmış.
-const GAP_MS = 5 * 60 * 1000;
+const GAP_MS = 3 * 60 * 1000;
+const ONLY_SPECIAL = true;    // true: sadece Robot ve Bulut gelir (deneme sürümü). false: normal boss'lar da karışır
+const SPECIAL_CHANCE = 0.4;   // ONLY_SPECIAL false iken: Robot/Bulut gelme ihtimali
 const SERVER_START = Date.now();
  
 const specialBosses = [
   {
     id: 'robot', name: 'Magnetischer Roboter', type: 'robot', duration_seconds: 60,
     sequence_seconds: 69,   // 4.5 + 62 + 2 = 68.5
-    image: '/img/robot_normal.png',
-    images: { normal: '/img/robot_normal.png', angry: '/img/robot_angry.png', tired: '/img/robot_tired.png' }
+    image: '/img/portrat/robot_normal.png',
+    images: { normal: '/img/portrat/robot_normal.png', angry: '/img/portrat/robot_angry.png', tired: '/img/portrat/robot_tired.png' }
   },
   {
     id: 'cloud', name: 'Wolkenmann', type: 'cloud', duration_seconds: 60,
     sequence_seconds: 67,   // 4.5 + 60 + 2 = 66.5
-    image: '/img/cloud_normal.png',
-    images: { normal: '/img/cloud_normal.png', angry: '/img/cloud_angry.png', tired: '/img/cloud_tired.png' }
+    image: '/img/portrat/cloud_normal.png',
+    images: { normal: '/img/portrat/cloud_normal.png', angry: '/img/portrat/cloud_angry.png', tired: '/img/portrat/cloud_tired.png' }
   }
 ];
  
-// Döngü: önce özel boss'lar, sonra 30 normal boss
-const CYCLE = [];
-for (const b of specialBosses) {
-  CYCLE.push({ boss: b, dur: GAP_MS + b.sequence_seconds * 1000 });
+// Tohumlu rastgelelik: herkes aynı anda aynı boss'u görür, ama sıra rastgeledir
+function makeRng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
-for (let j = 0; j < bosses.length; j++) {
-  const n = bosses[(j * 7) % bosses.length];
-  CYCLE.push({ boss: { ...n, type: 'normal', image: `/img/${n.id}.png` }, dur: GAP_MS });
+const rng = makeRng(SERVER_START);
+ 
+const schedule = [];   // { start, dur, boss }
+let lastId = null;
+ 
+function pickNext() {
+  let boss;
+  if (ONLY_SPECIAL) {
+    // Robot ve Bulut tamamen rastgele (arka arkaya aynısı gelebilir)
+    boss = specialBosses[Math.floor(rng() * specialBosses.length)];
+  } else if (rng() < SPECIAL_CHANCE) {
+    const opts = specialBosses.filter(b => b.id !== lastId);   // arka arkaya aynısı gelmesin
+    boss = opts[Math.floor(rng() * opts.length)];
+  } else {
+    let n;
+    do { n = bosses[Math.floor(rng() * bosses.length)]; } while (n.id === lastId);
+    boss = { ...n, type: 'normal', image: `/img/${n.id}.png` };
+  }
+  lastId = boss.id;
+  return { boss, dur: GAP_MS + (boss.sequence_seconds || 0) * 1000 };
 }
-const CYCLE_TOTAL = CYCLE.reduce((sum, e) => sum + e.dur, 0);
+ 
+function entryAt(now) {
+  if (!schedule.length) schedule.push({ start: SERVER_START, ...pickNext() });
+  let last = schedule[schedule.length - 1];
+  while (last.start + last.dur <= now) {
+    last = { start: last.start + last.dur, ...pickNext() };
+    schedule.push(last);
+  }
+  if (schedule.length > 20) schedule.splice(0, schedule.length - 10);
+  for (let i = schedule.length - 1; i >= 0; i--) {
+    if (schedule[i].start <= now) return schedule[i];
+  }
+  return schedule[0];
+}
  
 function getCurrentBoss(req, res) {
   // Test için: ?boss=robot veya ?boss=cloud
@@ -88,17 +125,13 @@ function getCurrentBoss(req, res) {
     });
   }
  
-  let t = (Date.now() - SERVER_START) % CYCLE_TOTAL;
-  for (const entry of CYCLE) {
-    if (t < entry.dur) {
-      return res.json({
-        ...entry.boss,
-        elapsed_seconds: t / 1000,
-        next_change_seconds: Math.ceil((entry.dur - t) / 1000)
-      });
-    }
-    t -= entry.dur;
-  }
+  const now = Date.now();
+  const e = entryAt(now);
+  res.json({
+    ...e.boss,
+    elapsed_seconds: (now - e.start) / 1000,
+    next_change_seconds: Math.ceil((e.start + e.dur - now) / 1000)
+  });
 }
  
 app.get('/api/v1/bosses/random', getCurrentBoss);
