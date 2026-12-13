@@ -55,6 +55,7 @@ let runStartMs = Date.now();  // mevcut denemenin başlangıcı
 const infoEl = document.getElementById('steuerung');
 const infoLink = document.getElementById('nav-steuerung');
 let infoPinned = location.hash === '#steuerung';
+if (infoPinned) history.replaceState(null, '', location.pathname);  // sayfa yenilenince tekrar sabitlenmesin
 if (infoLink) {
   infoLink.addEventListener('click', (e) => {
     e.preventDefault();
@@ -65,7 +66,9 @@ if (infoLink) {
 function updateInfoPanel() {
   if (!infoEl) return;
   const warm = Date.now() - runStartMs < WARMUP_SECONDS * 1000;
-  infoEl.classList.toggle('hidden', !(warm || infoPinned));
+  const show = warm || infoPinned;
+  infoEl.classList.toggle('hidden', !show);
+  infoEl.style.display = show ? '' : 'none';   // style.css'e bağımlı olmadan gizle
 }
 
 async function loadBossData() {
@@ -532,6 +535,7 @@ function startBossIntro() {
   if (changeAt && timeLeft < INTRO.max + total + TIRED_SECONDS) { bossPhase = 'none'; return; }
   bossPhase = 'intro';
   phaseStart = Date.now();
+  attacks.length = 0;   // sakin giriş evresinde eski saldırılar vurmasın
 }
 
 function getStage(t, stages) {
