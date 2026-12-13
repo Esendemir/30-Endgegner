@@ -4,15 +4,249 @@
   padding: 0;
 }
 
+:root {
+  --bg: #111;
+  --black: #000;
+  --fg: #fff;
+  --dim: #9a9a9a;
+  --heart: #ff0000;
+  --orange: #ff9a1f;
+  --blue: #6ab7ff;
+  --yellow: #ffe94d;
+  --font: "Courier New", Courier, monospace;
+}
+
 body {
-  background-color: #111;
-  display: flex;
-  justify-content: center;
-  align-items: center;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.65;
   min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+a {
+  color: var(--blue);
+}
+
+a:hover,
+a:focus-visible {
+  color: var(--yellow);
+}
+
+/* ===== Navigation ===== */
+.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 24px;
+  padding: 14px 24px;
+  background: var(--black);
+  border-bottom: 4px solid var(--fg);
+}
+
+.logo {
+  color: var(--fg);
+  text-decoration: none;
+  font-weight: bold;
+  font-size: 1.2rem;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+}
+
+.logo .heart {
+  color: var(--heart);
+  margin-right: 8px;
+}
+
+.logo:hover,
+.logo:focus-visible {
+  color: var(--fg);
+}
+
+.site-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.site-header nav a {
+  position: relative;
+  color: var(--fg);
+  text-decoration: none;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  padding: 6px 14px 6px 30px;
+  border: 2px solid transparent;
+}
+
+/* Kalp seçici (Undertale menüsü gibi) */
+.site-header nav a::before {
+  content: "\2665";
+  position: absolute;
+  left: 10px;
+  color: var(--heart);
+  visibility: hidden;
+}
+
+.site-header nav a:hover,
+.site-header nav a:focus-visible {
+  color: var(--fg);
+  border-color: var(--dim);
+}
+
+.site-header nav a:hover::before,
+.site-header nav a:focus-visible::before,
+.site-header nav a[aria-current="page"]::before {
+  visibility: visible;
+}
+
+.site-header nav a[aria-current="page"] {
+  color: var(--fg);
+  border-color: var(--fg);
+}
+
+/* ===== Spiel ===== */
+main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 28px 12px;
+  gap: 28px;
 }
 
 canvas {
-  background-color: #000;
-  border: 2px solid #444;
+  background: var(--black);
+  border: 2px solid #555;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+/* ===== Kutular (wie die Battle-Box) ===== */
+.panel {
+  width: 100%;
+  max-width: 640px;
+  background: var(--black);
+  border: 4px solid var(--fg);
+  padding: 20px 26px;
+}
+
+.panel h1,
+.panel h2 {
+  text-transform: uppercase;
+  letter-spacing: 2px;
+}
+
+.panel h1 {
+  font-size: 1.5rem;
+  margin-bottom: 18px;
+}
+
+.panel h2 {
+  font-size: 1.05rem;
+  margin: 26px 0 8px;
+}
+
+.panel h1:first-child,
+.panel h2:first-child {
+  margin-top: 0;
+}
+
+.panel h2::before {
+  content: "* ";
+  color: var(--orange);
+}
+
+.panel p,
+.panel ul {
+  margin-bottom: 10px;
+}
+
+.panel ul {
+  padding-left: 22px;
+}
+
+.panel li::marker {
+  color: var(--heart);
+}
+
+.info ul {
+  list-style: none;
+  padding-left: 0;
+}
+
+.info li {
+  margin-bottom: 8px;
+  color: var(--dim);
+}
+
+kbd {
+  display: inline-block;
+  font-family: var(--font);
+  color: var(--fg);
+  background: var(--black);
+  border: 2px solid var(--fg);
+  box-shadow: 0 3px 0 #555;
+  padding: 0 8px;
+  margin: 0 2px;
+}
+
+.legal {
+  max-width: 760px;
+}
+
+.legal small {
+  color: var(--dim);
+}
+
+/* Noch auszufüllende Stellen */
+.todo {
+  color: var(--yellow);
+  background: rgba(255, 233, 77, 0.12);
+  border-bottom: 2px dashed var(--yellow);
+  padding: 0 4px;
+}
+
+/* ===== Footer ===== */
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 28px;
+  padding: 16px;
+  background: var(--black);
+  border-top: 4px solid var(--fg);
+  color: var(--dim);
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.site-footer a {
+  color: var(--dim);
+  text-decoration: none;
+}
+
+.site-footer a:hover,
+.site-footer a:focus-visible {
+  color: var(--fg);
+}
+
+.site-footer a:hover::before {
+  content: "\2665 ";
+  color: var(--heart);
+}
+
+@media (max-width: 520px) {
+  .site-header {
+    padding: 12px;
+  }
+  .panel {
+    padding: 16px;
+  }
 }
