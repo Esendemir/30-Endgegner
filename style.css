@@ -9,6 +9,7 @@
   --black: #000;
   --fg: #fff;
   --dim: #9a9a9a;
+  --line: #555;
   --heart: #ff0000;
   --orange: #ff9a1f;
   --blue: #6ab7ff;
@@ -42,7 +43,7 @@ a:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 24px;
+  gap: 12px 24px;
   padding: 14px 24px;
   background: var(--black);
   border-bottom: 4px solid var(--fg);
@@ -67,10 +68,12 @@ a:focus-visible {
   color: var(--fg);
 }
 
+/* Menü: ein zusammenhängender Balken mit Trennlinien */
 .site-header nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  background: var(--black);
+  border: 4px solid var(--fg);
 }
 
 .site-header nav a {
@@ -79,15 +82,19 @@ a:focus-visible {
   text-decoration: none;
   text-transform: uppercase;
   letter-spacing: 1px;
-  padding: 6px 14px 6px 30px;
-  border: 2px solid transparent;
+  padding: 8px 18px 8px 36px;
+  border-right: 2px solid var(--line);
 }
 
-/* Kalp seçici (Undertale menüsü gibi) */
+.site-header nav a:last-child {
+  border-right: none;
+}
+
+/* Kalp-Auswahl (wie das Undertale-Menü) */
 .site-header nav a::before {
   content: "\2665";
   position: absolute;
-  left: 10px;
+  left: 14px;
   color: var(--heart);
   visibility: hidden;
 }
@@ -95,7 +102,7 @@ a:focus-visible {
 .site-header nav a:hover,
 .site-header nav a:focus-visible {
   color: var(--fg);
-  border-color: var(--dim);
+  background: #222;
 }
 
 .site-header nav a:hover::before,
@@ -105,8 +112,8 @@ a:focus-visible {
 }
 
 .site-header nav a[aria-current="page"] {
-  color: var(--fg);
-  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--black);
 }
 
 /* ===== Spiel ===== */
@@ -115,19 +122,20 @@ main {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;   /* oyun, boş kalan alanın ortasında durur */
   padding: 28px 12px;
   gap: 28px;
 }
 
 canvas {
   background: var(--black);
-  border: 2px solid #555;
+  border: 2px solid var(--line);
   max-width: 100%;
   height: auto;
   image-rendering: pixelated;
 }
 
-/* ===== Kutular (wie die Battle-Box) ===== */
+/* ===== Kasten (wie die Battle-Box) ===== */
 .panel {
   width: 100%;
   max-width: 640px;
@@ -135,6 +143,7 @@ canvas {
   border: 4px solid var(--fg);
   padding: 20px 26px;
 }
+
 
 .panel h1,
 .panel h2 {
@@ -175,6 +184,24 @@ canvas {
   color: var(--heart);
 }
 
+.info {
+  max-height: 400px;
+  overflow: hidden;
+  transition: max-height 0.8s ease, opacity 0.5s ease, padding 0.8s ease,
+              border-width 0.8s ease, margin-top 0.8s ease;
+}
+
+/* Kapanınca kutu yumuşakça küçülür, oyun boşalan alanın ortasına kayar */
+.info.hidden {
+  max-height: 0;
+  opacity: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-width: 0;
+  margin-top: -28px;   /* main'in gap boşluğunu da kapatır */
+  pointer-events: none;
+}
+
 .info ul {
   list-style: none;
   padding-left: 0;
@@ -191,7 +218,7 @@ kbd {
   color: var(--fg);
   background: var(--black);
   border: 2px solid var(--fg);
-  box-shadow: 0 3px 0 #555;
+  box-shadow: 0 3px 0 var(--line);
   padding: 0 8px;
   margin: 0 2px;
 }
@@ -242,9 +269,27 @@ kbd {
   color: var(--heart);
 }
 
-@media (max-width: 520px) {
+@media (max-width: 620px) {
   .site-header {
     padding: 12px;
+  }
+  .site-header nav {
+    width: 100%;
+  }
+  .site-header nav a {
+    flex: 1 1 50%;
+    text-align: center;
+    padding: 8px 8px 8px 24px;
+    border-bottom: 2px solid var(--line);
+  }
+  .site-header nav a:nth-child(2n) {
+    border-right: none;
+  }
+  .site-header nav a:nth-last-child(-n+2) {
+    border-bottom: none;
+  }
+  .site-header nav a::before {
+    left: 8px;
   }
   .panel {
     padding: 16px;

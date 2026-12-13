@@ -66,9 +66,7 @@ if (infoLink) {
 function updateInfoPanel() {
   if (!infoEl) return;
   const warm = Date.now() - runStartMs < WARMUP_SECONDS * 1000;
-  const show = warm || infoPinned;
-  infoEl.classList.toggle('hidden', !show);
-  infoEl.style.display = show ? '' : 'none';   // style.css'e bağımlı olmadan gizle
+  infoEl.classList.toggle('hidden', !(warm || infoPinned));
 }
 
 async function loadBossData() {
