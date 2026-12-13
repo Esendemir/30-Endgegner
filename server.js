@@ -1,17 +1,37 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const fs = require('fs');
 const app = express();
- 
+
 app.use(cors());
 app.use(express.json());
- 
+
 // Sadece gerekli dosyalar internete açılır (server.js ve package.json açılmaz)
 app.use('/img', express.static(path.join(__dirname, 'img')));
-app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
-app.get('/game.js', (req, res) => res.sendFile(path.join(__dirname, 'game.js')));
-app.get('/style.css', (req, res) => res.sendFile(path.join(__dirname, 'style.css')));
- 
+
+const PAGES = {
+  '/': 'index.html',
+  '/index.html': 'index.html',
+  '/impressum': 'impressum.html',
+  '/impressum.html': 'impressum.html',
+  '/datenschutz': 'datenschutz.html',
+  '/datenschutz.html': 'datenschutz.html',
+  '/game.js': 'game.js',
+  '/style.css': 'style.css'
+};
+
+for (const [route, file] of Object.entries(PAGES)) {
+  app.get(route, (req, res) => res.sendFile(path.join(__dirname, file)));
+}
+
+// Eksik dosya varsa sunucu başlarken log'a yazar (Azure: Log stream)
+for (const file of new Set(Object.values(PAGES))) {
+  if (!fs.existsSync(path.join(__dirname, file))) {
+    console.warn(`UYARI: ${file} bulunamadı. Dosyayı repoya ekleyip push ettin mi?`);
+  }
+}
+
 const bosses = [
   { id: 1, name: "Gollum-Wächter", duration_seconds: 60 },
   { id: 2, name: "Felsriese", duration_seconds: 60 },
@@ -44,15 +64,15 @@ const bosses = [
   { id: 29, name: "Schattenkönig", duration_seconds: 60 },
   { id: 30, name: "Endgegner", duration_seconds: 120 }
 ];
- 
+
 // Her boss arası 3 dakika, boss sekansının süresi HARİÇ.
 // Özel boss'ların süresi = 3 dk + sekans süresi (sequence_seconds).
 // sequence_seconds = istemcideki giriş (4.5) + sekans süresi + yorgun evre (2), yukarı yuvarlanmış.
 const GAP_MS = 3 * 60 * 1000;
-const ONLY_SPECIAL = true;    // true: sadece Robot ve Bulut gelir (deneme sürümü). false: normal boss'lar da karışır
+const ONLY_SPECIAL = true;    // true: sadece Robot ve Bulut gelir, sırayla (deneme sürümü). false: normal boss'lar da karışır
 const SPECIAL_CHANCE = 0.4;   // ONLY_SPECIAL false iken: Robot/Bulut gelme ihtimali
 const SERVER_START = Date.now();
- 
+
 const specialBosses = [
   {
     id: 'robot', name: 'Magnetischer Roboter', type: 'robot', duration_seconds: 60,
@@ -67,7 +87,7 @@ const specialBosses = [
     images: { normal: '/img/portrat/cloud_normal.png', angry: '/img/portrat/cloud_angry.png', tired: '/img/portrat/cloud_tired.png' }
   }
 ];
- 
+
 // Tohumlu rastgelelik: herkes aynı anda aynı boss'u görür, ama sıra rastgeledir
 function makeRng(seed) {
   let a = seed >>> 0;
@@ -79,16 +99,14 @@ function makeRng(seed) {
   };
 }
 const rng = makeRng(SERVER_START);
- 
+
 const schedule = [];   // { start, dur, boss }
 let lastId = null;
- 
+
 function pickNext() {
   let boss;
-  if (ONLY_SPECIAL) {
-    // Robot ve Bulut tamamen rastgele (arka arkaya aynısı gelebilir)
-    boss = specialBosses[Math.floor(rng() * specialBosses.length)];
-  } else if (rng() < SPECIAL_CHANCE) {
+  if (ONLY_SPECIAL || rng() < SPECIAL_CHANCE) {
+    // ONLY_SPECIAL iken: ilk boss rastgele, sonra hep sırayla Robot, Bulut, Robot, Bulut...
     const opts = specialBosses.filter(b => b.id !== lastId);   // arka arkaya aynısı gelmesin
     boss = opts[Math.floor(rng() * opts.length)];
   } else {
@@ -99,7 +117,7 @@ function pickNext() {
   lastId = boss.id;
   return { boss, dur: GAP_MS + (boss.sequence_seconds || 0) * 1000 };
 }
- 
+
 function entryAt(now) {
   if (!schedule.length) schedule.push({ start: SERVER_START, ...pickNext() });
   let last = schedule[schedule.length - 1];
@@ -113,7 +131,7 @@ function entryAt(now) {
   }
   return schedule[0];
 }
- 
+
 function getCurrentBoss(req, res) {
   // Test için: ?boss=robot veya ?boss=cloud
   const forced = specialBosses.find(b => b.type === req.query.boss);
@@ -124,7 +142,7 @@ function getCurrentBoss(req, res) {
       next_change_seconds: (GAP_MS + forced.sequence_seconds * 1000) / 1000
     });
   }
- 
+
   const now = Date.now();
   const e = entryAt(now);
   res.json({
@@ -133,12 +151,21 @@ function getCurrentBoss(req, res) {
     next_change_seconds: Math.ceil((e.start + e.dur - now) / 1000)
   });
 }
- 
+
 app.get('/api/v1/bosses/random', getCurrentBoss);
 app.get('/api/boss', getCurrentBoss);
- 
+
+// Bilinmeyen adresler için kısa 404 sayfası
+app.use((req, res) => {
+  res.status(404).type('html').send(
+    '<!DOCTYPE html><html lang="de"><head><meta charset="UTF-8"><title>404</title></head>' +
+    '<body style="background:#000;color:#fff;font-family:monospace;text-align:center;padding-top:20vh">' +
+    '<h1><span style="color:red">&#9829;</span> 404</h1><p>Seite nicht gefunden.</p>' +
+    '<p><a style="color:#6ab7ff" href="/">Zurück zum Spiel</a></p></body></html>'
+  );
+});
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Boss API is running on port ${PORT}.`);
 });
- 
