@@ -472,7 +472,7 @@ function drawUI() {
 
 // ===== SAĞLIK (KALP) =====
 const HEAL = {
-  afterSeconds: 120,    // son hasardan (veya son kalptan) bu kadar sn sonra kalp çıkar
+  afterSeconds: 70,    // son hasardan (veya son kalptan) bu kadar sn sonra kalp çıkar
   lifetime: 20,         // kalp kaç sn ekranda kalır
   blinkLast: 5,         // son kaç sn yanıp söner
   size: 14,             // kalbin boyutu
@@ -595,7 +595,7 @@ const MISSILE = { speed: 150, turn: 2, interval: 2.5, max: 8, hitRadius: 7, blas
 const BEAM = {
   warn: 3, fire: 1,
   robot: { count: 6, thick: 30, color: '#ff3b3b' },
-  cloud: { count: 5, thick: 26, color: '#ffe94d', orient: 'col', bolt: true }
+  cloud: { count: 7, thick: 26, color: '#ffe94d', bolt: true }
 };
 const RAIN = { rateStart: 3, rateEnd: 10, speed: 160, slant: 45, color: '#6ab7ff' }; // yağmur sn'de 3'ten 10'a artar, rüzgar yönüne eğilir
 const windParts = [];   // rüzgar çizgileri (animasyon)
