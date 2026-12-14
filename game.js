@@ -50,6 +50,9 @@ const INTRO = { max: 4.5 };   // sn. Space/Enter ile erken başlatılır
 const TIRED_SECONDS = 2;      // saldırıdan sonra yorgun bekleme
 const WARMUP_SECONDS = 60;    // oyun başında ilk 1 dk sadece normal saldırılar (boss sekansı yok)
 let runStartMs = Date.now();  // mevcut denemenin başlangıcı
+const FIGHT_GAP_SECONDS = 180;  // iki boss savaşı arasındaki en az sakin süre (server.js'teki GAP_MS ile aynı: 3 dk)
+let fightAllowedAt = Date.now() + WARMUP_SECONDS * 1000;  // bu andan önce boss savaşı başlamaz
+let fightedSlot = null;         // savaşın başladığı slot (changeAt). Aynı slotta tekrar başlamaz
 
 // Steuerung-Kasten: nur während des Aufwärmens sichtbar (oder wenn im Menü angeklickt)
 const infoEl = document.getElementById('steuerung');
@@ -416,6 +419,7 @@ function resetGame() {
   spawnAccumulator = 0;
   gameStartTime = now;
   runStartMs = Date.now();
+  fightAllowedAt = Date.now() + WARMUP_SECONDS * 1000;
   resetHeal();
   initRound();
   startBossIntro();
@@ -635,8 +639,10 @@ function startBossIntro() {
   introReady = false;
   const stages = BOSSFIGHT[bossType];
   if (!stages) { bossPhase = 'none'; return; }
-  // İlk dakika ısınma: boss geldiyse bile sekans ısınma bitince başlar
-  if (Date.now() - runStartMs < WARMUP_SECONDS * 1000) { bossPhase = 'warmup'; return; }
+  // Bu slotta savaş zaten yaşandıysa (ör. Game Over sonrası) tekrar başlatma
+  if (fightedSlot === changeAt) { bossPhase = 'none'; return; }
+  // Isınma ve iki savaş arası sakin süre dolmadan savaş başlamaz
+  if (Date.now() < fightAllowedAt) { bossPhase = 'warmup'; return; }
   const total = stages.reduce((a, b) => a + b, 0);
   const timeLeft = (changeAt - Date.now()) / 1000;
   // Slot bitmeye yakınsa sekansa başlama (boss değişmeden bitmez)
@@ -725,15 +731,17 @@ function updateBoss() {
   const stages = BOSSFIGHT[bossType];
 
   // Evre geçişleri: warmup -> intro -> fight -> tired -> done
-  if (bossPhase === 'warmup' && nowMs - runStartMs >= WARMUP_SECONDS * 1000) {
+  if (bossPhase === 'warmup' && nowMs >= fightAllowedAt) {
     startBossIntro();
   }
   if (bossPhase === 'intro' && (introReady || (nowMs - phaseStart) / 1000 > INTRO.max)) {
     bossPhase = 'fight';
     bossStartAt = nowMs;
+    fightedSlot = changeAt;
   }
   if (bossPhase === 'tired' && (nowMs - phaseStart) / 1000 > TIRED_SECONDS) {
     bossPhase = 'done';
+    fightAllowedAt = nowMs + FIGHT_GAP_SECONDS * 1000;   // sonraki savaş en erken 3 dk sonra
   }
   const ft = (nowMs - bossStartAt) / 1000;
   let st = null;
@@ -1197,14 +1205,12 @@ function draw() {
   ctx.textAlign = 'center';
   ctx.fillText(bossName, canvas.width / 2, 66);
 
-  // Geri sayım sekans sırasında gizli, sekanstan sonra başlar (5 dk sekans HARİÇ)
-  if (bossPhase === 'warmup' && bossType !== 'normal') {
-    const left = Math.max(0, Math.ceil(WARMUP_SECONDS - (Date.now() - runStartMs) / 1000));
-    ctx.font = '14px monospace';
-    ctx.fillText(`Aufwärmen... Boss-Kampf in ${left}s`, canvas.width / 2, 40);
-    ctx.font = '20px monospace';
-  } else if (bossPhase === 'none' || bossPhase === 'done' || bossPhase === 'warmup') {
-    const remaining = Math.max(0, Math.ceil((changeAt - Date.now()) / 1000));
+  // Geri sayım: sonraki boss savaşına kalan süre (sekans sırasında gizli)
+  if (bossPhase === 'warmup' || bossPhase === 'none' || bossPhase === 'done') {
+    const target = bossPhase === 'none' ? changeAt
+                 : bossPhase === 'done' ? Math.max(changeAt, fightAllowedAt)
+                 : fightAllowedAt;
+    const remaining = Math.max(0, Math.ceil((target - Date.now()) / 1000));
     const min = Math.floor(remaining / 60);
     const sec = String(remaining % 60).padStart(2, '0');
     ctx.font = '14px monospace';
