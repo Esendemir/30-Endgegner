@@ -481,11 +481,11 @@ const CAMP = { radius: 30, t1: 3, t2: 5, interval1: 1.8, interval2: 1.1, count2:
 const STRIKE = { warn: 1.2, fire: 0.35, radius: 20 };
 const strikes = [];
 const camp = { has: false, ax: 0, ay: 0, t: 0, timer: 0 };
-const MISSILE = { speed: 95, turn: 1.7, interval: 3, max: 5, hitRadius: 7, blastRadius: 34, blastTime: 0.4 };
+const MISSILE = { speed: 150, turn: 2, interval: 2.5, max: 8, hitRadius: 7, blastRadius: 40, blastTime: 0.4 };
 const BEAM = {
   warn: 3, fire: 1,
-  robot: { count: 3, thick: 34, color: '#ff3b3b' },
-  cloud: { count: 4, thick: 26, color: '#ffe94d', orient: 'col', bolt: true }
+  robot: { count: 6, thick: 30, color: '#ff3b3b' },
+  cloud: { count: 5, thick: 24, color: '#ffe94d', bolt: true }
 };
 const RAIN = { rateStart: 3, rateEnd: 10, speed: 160, slant: 45, color: '#6ab7ff' }; // yağmur sn'de 3'ten 10'a artar, rüzgar yönüne eğilir
 const windParts = [];   // rüzgar çizgileri (animasyon)
@@ -569,7 +569,7 @@ function spawnBeams(startAbs) {
       // ilk çizgi oyuncunun bulunduğu yere nişan alır
       let pos = (n === 0 && tries < 10) ? (orient === 'row' ? pcy : pcx) : rand(lo, hi);
       pos = Math.max(lo, Math.min(hi, pos));
-      if (placed.some(p => p.orient === orient && Math.abs(p.pos - pos) < cfg.thick + 24)) continue;
+      if (placed.some(p => p.orient === orient && Math.abs(p.pos - pos) < cfg.thick + 20)) continue;
       placed.push({ orient, pos, thick: cfg.thick, start: startAbs, color: cfg.color, bolt: !!cfg.bolt });
       break;
     }
