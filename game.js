@@ -128,22 +128,22 @@ const DEBUG = false; // true: yeşil güvenli bölge ve hitbox görünür. Yayı
 
 const ATTACK = {
   startRate: 1.5,
-  maxRate: 8,
-  rateGrowth: 0.15,
+  maxRate: 6,
+  rateGrowth: 0.1,
   startSpeed: 80,
-  maxSpeed: 155,
-  speedGrowth: 1.5,
+  maxSpeed: 145,
+  speedGrowth: 1,
   minOffset: 10,
   maxOffset: 20,
   lineChance: 0.6,
   lineLength: [20, 50],
   lineThickness: 3,
   dotSize: 3,
-  rampSeconds: 180,
+  rampSeconds: 240,
   roundStart: 8,
-  roundEnd: 4.5,
+  roundEnd: 5.5,
   safeHalfStart: 45,
-  safeHalfEnd: 22
+  safeHalfEnd: 28
 };
 
 const attacks = [];
@@ -381,6 +381,7 @@ function getHitbox() {
 
 function hurtPlayer(now) {
   lives--;
+  healSince = now;
   invincibleUntil = now + HP.invincibleMs;
   if (lives <= 0) {
     gameOver = true;
@@ -415,6 +416,7 @@ function resetGame() {
   spawnAccumulator = 0;
   gameStartTime = now;
   runStartMs = Date.now();
+  resetHeal();
   initRound();
   startBossIntro();
   lastBossT = now;
@@ -468,6 +470,114 @@ function drawUI() {
 }
 // ===== CAN VE ÇARPIŞMA SONU =====
 
+// ===== SAĞLIK (KALP) =====
+const HEAL = {
+  afterSeconds: 120,    // son hasardan (veya son kalptan) bu kadar sn sonra kalp çıkar
+  lifetime: 20,         // kalp kaç sn ekranda kalır
+  blinkLast: 5,         // son kaç sn yanıp söner
+  size: 14,             // kalbin boyutu
+  minDistFromPlayer: 70 // oyuncuya en az bu kadar uzakta çıkar (biraz hareket gerekir)
+};
+const heal = { active: false, x: 0, y: 0, spawnedAt: 0 };
+const healPops = [];                    // "+1" efektleri
+let healSince = performance.now();      // 2 dk sayacının başlangıcı
+
+function resetHeal() {
+  heal.active = false;
+  healPops.length = 0;
+  healSince = performance.now();
+}
+
+function spawnHeal(now) {
+  const b = battleBox, bw = b.borderWidth, m = HEAL.size;
+  const pcx = player.x + player.size / 2, pcy = player.y + player.size / 2;
+  const nowMs = Date.now();
+
+  for (let tries = 0; tries < 40; tries++) {
+    const x = rand(b.x + bw + m, b.x + b.width - bw - m);
+    const y = rand(b.y + bw + m, b.y + b.height - bw - m);
+    if (Math.hypot(x - pcx, y - pcy) < HEAL.minDistFromPlayer) continue;
+    // hortumun ve aktif lazer/yıldırımların içinde çıkmasın
+    if (tornado.active && Math.hypot(x - tornado.x, y - tornado.y) < tornado.r + 40) continue;
+    let blocked = false;
+    for (const bm of beams) {
+      if ((nowMs - bm.start) / 1000 > BEAM.warn + BEAM.fire) continue;
+      const r = beamRect(bm);
+      if (x > r.x - m && x < r.x + r.w + m && y > r.y - m && y < r.y + r.h + m) { blocked = true; break; }
+    }
+    if (blocked) continue;
+    heal.active = true;
+    heal.x = x;
+    heal.y = y;
+    heal.spawnedAt = now;
+    return;
+  }
+  // uygun yer bulunamadıysa bir sonraki karede tekrar dener
+}
+
+function updateHeal() {
+  const now = performance.now();
+
+  if (!heal.active) {
+    if (lives < HP.max && now - healSince >= HEAL.afterSeconds * 1000) spawnHeal(now);
+    return;
+  }
+
+  // Süresi doldu: kalp kaybolur, 2 dk sayacı yeniden başlar
+  if ((now - heal.spawnedAt) / 1000 > HEAL.lifetime) {
+    heal.active = false;
+    healSince = now;
+    return;
+  }
+
+  // Oyuncu aldı
+  const pcx = player.x + player.size / 2, pcy = player.y + player.size / 2;
+  if (Math.hypot(heal.x - pcx, heal.y - pcy) < HEAL.size / 2 + player.size / 2) {
+    lives = Math.min(HP.max, lives + 1);
+    healPops.push({ x: heal.x, y: heal.y, t: now });
+    heal.active = false;
+    healSince = now;   // hâlâ eksik can varsa 2 dk sonra yenisi çıkar
+  }
+}
+
+function drawHeal() {
+  const now = performance.now();
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  if (heal.active) {
+    const left = HEAL.lifetime - (now - heal.spawnedAt) / 1000;
+    const hidden = left < HEAL.blinkLast && Math.floor(now / 150) % 2 === 0;
+    if (!hidden) {
+      const pulse = 1 + 0.12 * Math.sin(now / 180);
+      ctx.translate(heal.x, heal.y);
+      ctx.scale(pulse, pulse);
+      ctx.font = '18px monospace';
+      ctx.shadowColor = '#00ff6a';
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = '#2bff7a';
+      ctx.fillText('♥', 0, 1);
+    }
+  }
+  ctx.restore();
+
+  // "+1" yazısı yukarı süzülür
+  for (let i = healPops.length - 1; i >= 0; i--) {
+    const p = healPops[i];
+    const k = (now - p.t) / 1000;
+    if (k > 1) { healPops.splice(i, 1); continue; }
+    ctx.save();
+    ctx.globalAlpha = 1 - k;
+    ctx.fillStyle = '#2bff7a';
+    ctx.font = '16px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('+1', p.x, p.y - 12 - k * 22);
+    ctx.restore();
+  }
+}
+// ===== SAĞLIK SONU =====
+
 // ===== BOSS SEKANSLARI =====
 const BOSSFIGHT = {
   normalAttackMultiplier: 0,            // 0 = normal saldırılar kapalı, 0.2 = %20
@@ -485,7 +595,7 @@ const MISSILE = { speed: 150, turn: 2, interval: 2.5, max: 8, hitRadius: 7, blas
 const BEAM = {
   warn: 3, fire: 1,
   robot: { count: 6, thick: 30, color: '#ff3b3b' },
-  cloud: { count: 5, thick: 24, color: '#ffe94d', bolt: true }
+  cloud: { count: 5, thick: 26, color: '#ffe94d', orient: 'col', bolt: true }
 };
 const RAIN = { rateStart: 3, rateEnd: 10, speed: 160, slant: 45, color: '#6ab7ff' }; // yağmur sn'de 3'ten 10'a artar, rüzgar yönüne eğilir
 const windParts = [];   // rüzgar çizgileri (animasyon)
@@ -1075,6 +1185,7 @@ function update() {
   updateBoss();
   checkCollisions();
   checkBossHits();
+  updateHeal();
 }
 
 function draw() {
@@ -1120,6 +1231,7 @@ function draw() {
 
   drawAttacks();
   drawBoss();
+  drawHeal();
   drawPlayer();
   drawUI();
 }
