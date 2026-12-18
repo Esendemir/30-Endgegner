@@ -420,6 +420,7 @@ function resetGame() {
   gameStartTime = now;
   runStartMs = Date.now();
   fightAllowedAt = Date.now() + WARMUP_SECONDS * 1000;
+  fightedSlot = null;   // yeni denemede boss savaşı ısınmadan sonra yeniden başlayabilir
   resetHeal();
   initRound();
   startBossIntro();
@@ -797,22 +798,6 @@ function updateBoss() {
     }
   }
  
-  if (st) {
-    bossFx.stageLeft = st.dur - st.t;
-    bossFx.fightLeft = stages.reduce((a, b) => a + b, 0) - ft;
-    const b = battleBox, bw = b.borderWidth;
- 
-    // ROBOT: güdümlü füzeler
-    if (kind === 'missile') {
-      missileTimer += dt;
-      if (missileTimer >= MISSILE.interval && missiles.length < MISSILE.max && st.t < st.dur - 1) {
-        spawnMissile();
-        missileTimer = 0;
-      }
-    }
- 
-    // BULUT: yağmur + rüzgar
-    if (kind === 'rain') {
       const dir = [1, -1, 1, -1][Math.floor(st.t / 5) % 4];
       bossFx.wind = dir * WIND;
  
@@ -1314,9 +1299,17 @@ function draw() {
  
   // Geri sayım: sonraki boss savaşına kalan süre (sekans sırasında gizli)
   if (bossPhase === 'warmup' || bossPhase === 'none' || bossPhase === 'done') {
-    const target = bossPhase === 'none' ? changeAt
-                 : bossPhase === 'done' ? Math.max(changeAt, fightAllowedAt)
-                 : fightAllowedAt;
+    let target;
+    if (bossPhase === 'none') {
+      target = changeAt;
+    } else if (bossPhase === 'done') {
+      target = Math.max(changeAt, fightAllowedAt);
+    } else {
+      // warmup: ısınma bitince bu slotta savaşa yetecek süre kalmıyorsa savaş bir sonraki boss'ta başlar
+      const st = BOSSFIGHT[bossType];
+      const need = st ? INTRO.max + st.reduce((x, y) => x + y, 0) + TIRED_SECONDS : 0;
+      target = (fightAllowedAt + need * 1000 > changeAt) ? Math.max(changeAt, fightAllowedAt) : fightAllowedAt;
+    }
     const remaining = Math.max(0, Math.ceil((target - Date.now()) / 1000));
     const min = Math.floor(remaining / 60);
     const sec = String(remaining % 60).padStart(2, '0');
