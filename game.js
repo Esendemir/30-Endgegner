@@ -900,7 +900,7 @@ function updateBoss() {
         }
       }
     }
-  }
+
  
   // Füzeleri güdümle
   const px = player.x + player.size / 2, py = player.y + player.size / 2;
@@ -947,7 +947,6 @@ function updateBoss() {
   for (let i = beams.length - 1; i >= 0; i--) {
     if ((nowMs - beams[i].start) / 1000 > BEAM.warn + BEAM.fire + 0.3) beams.splice(i, 1);
   }
-}
  
 function checkBossHits() {
   const now = performance.now();
