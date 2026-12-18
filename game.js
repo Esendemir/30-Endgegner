@@ -798,6 +798,22 @@ function updateBoss() {
     }
   }
  
+  if (st) {
+    bossFx.stageLeft = st.dur - st.t;
+    bossFx.fightLeft = stages.reduce((a, b) => a + b, 0) - ft;
+    const b = battleBox, bw = b.borderWidth;
+ 
+    // ROBOT: güdümlü füzeler
+    if (kind === 'missile') {
+      missileTimer += dt;
+      if (missileTimer >= MISSILE.interval && missiles.length < MISSILE.max && st.t < st.dur - 1) {
+        spawnMissile();
+        missileTimer = 0;
+      }
+    }
+ 
+    // BULUT: yağmur + rüzgar
+    if (kind === 'rain') {
       const dir = [1, -1, 1, -1][Math.floor(st.t / 5) % 4];
       bossFx.wind = dir * WIND;
  
@@ -900,7 +916,7 @@ function updateBoss() {
         }
       }
     }
-
+  }
  
   // Füzeleri güdümle
   const px = player.x + player.size / 2, py = player.y + player.size / 2;
@@ -947,6 +963,7 @@ function updateBoss() {
   for (let i = beams.length - 1; i >= 0; i--) {
     if ((nowMs - beams[i].start) / 1000 > BEAM.warn + BEAM.fire + 0.3) beams.splice(i, 1);
   }
+}
  
 function checkBossHits() {
   const now = performance.now();
@@ -1037,22 +1054,6 @@ function drawBeams() {
         ctx.beginPath();
         const cx = r.x + r.w / 2;
         ctx.moveTo(cx, r.y);
-        for (let y = r.y + 20; y < r.y + r.h; y += 20) ctx.lineTo(cx + rand(-8, 8), y);
-        ctx.stroke();
-      }
-    } else {
-      // sönme
-      ctx.globalAlpha = Math.max(0, 1 - (t - BEAM.warn - BEAM.fire) / 0.3);
-      ctx.fillStyle = bm.color;
-      ctx.fillRect(r.x, r.y, r.w, r.h);
-    }
-  }
-  ctx.globalAlpha = 1;
-}
- 
-function drawWind() {
-  const b = battleBox;
- 
   // Akan rüzgar çizgileri
   ctx.strokeStyle = '#bfe4ff';
   ctx.lineWidth = 1;
@@ -1350,4 +1351,3 @@ function gameLoop() {
  
 loadBossData();
 gameLoop();
- 
