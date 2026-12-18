@@ -1054,6 +1054,18 @@ function drawBeams() {
         ctx.beginPath();
         const cx = r.x + r.w / 2;
         ctx.moveTo(cx, r.y);
+        for (let y = r.y + 16; y < r.y + r.h; y += 16) ctx.lineTo(cx + rand(-8, 8), y);
+        ctx.lineTo(cx, r.y + r.h);
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+ 
+function drawWind() {
+  const b = battleBox;
+ 
   // Akan rüzgar çizgileri
   ctx.strokeStyle = '#bfe4ff';
   ctx.lineWidth = 1;
