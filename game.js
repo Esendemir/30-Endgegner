@@ -53,6 +53,7 @@ let runStartMs = Date.now();  // mevcut denemenin başlangıcı
 const FIGHT_GAP_SECONDS = 180;  // iki boss savaşı arasındaki en az sakin süre (server.js'teki GAP_MS ile aynı: 3 dk)
 let fightAllowedAt = Date.now() + WARMUP_SECONDS * 1000;  // bu andan önce boss savaşı başlamaz
 let fightedSlot = null;         // savaşın başladığı slot (changeAt). Aynı slotta tekrar başlamaz
+let fightOffset = 0;            // test aracı: savaşı bu kadar saniye ilerlemiş başlatır (belirli aşamayı denemek için)
  
 // Steuerung-Kasten: nur während des Aufwärmens sichtbar (oder wenn im Menü angeklickt)
 const infoEl = document.getElementById('steuerung');
@@ -94,6 +95,79 @@ async function loadBossData() {
     bossTimer = setTimeout(loadBossData, 5000);
   }
 }
+ 
+// ===== TEST ARACI: istediğin boss'u hemen çağır =====
+// Kullanım (tarayıcıda F12 > Konsole):
+//   testBoss('samurai')            -> samuray savaşı hemen başlar
+//   testBoss('cloud', 'tornado')   -> bulutun hortum aşamasından başlar
+//   testBoss('samurai', 'cuts')    -> samurayın kaçınılmaz kesik aşamasından başlar
+//   testBoss('robot', 5)           -> robotun 5. aşamasından başlar (0'dan sayılır)
+//   testBoss()                     -> kullanım bilgisini yazar
+// Normal akışa dönmek için sayfayı yenile.
+const TEST_TOOLS = true;   // yayında istersen false yap
+const BOSS_ALIASES = {
+  robot: 'robot', roboter: 'robot', 'magnetischer roboter': 'robot',
+  cloud: 'cloud', bulut: 'cloud', wolke: 'cloud', wolkenmann: 'cloud',
+  samurai: 'samurai', samuray: 'samurai'
+};
+ 
+async function testBoss(name, stage) {
+  if (!TEST_TOOLS) return;
+  if (!name) {
+    console.log("Kullanım: testBoss('samurai')  |  testBoss('cloud', 'tornado')  |  testBoss('robot', 5)\nBoss'lar: robot, cloud (bulut), samurai");
+    return;
+  }
+  const typed = String(name).trim().toLowerCase();
+  const key = BOSS_ALIASES[typed] || typed;
+ 
+  let data;
+  try {
+    const res = await fetch('/api/v1/bosses/random?boss=' + encodeURIComponent(key));
+    data = await res.json();
+  } catch (err) {
+    console.error('testBoss: sunucuya ulaşılamadı', err);
+    return;
+  }
+  if (!data || data.type !== key) {
+    console.warn(`testBoss: "${name}" adında boss bulunamadı. Geçerli adlar: robot, cloud (bulut), samurai`);
+    return;
+  }
+ 
+  clearTimeout(bossTimer);                          // otomatik boss değişimini durdur
+  bossName = data.name;
+  setBossImages(data.images || { normal: data.image });
+  bossType = data.type;
+  changeAt = Date.now() + 10 * 60 * 1000;           // test sırasında slot bitmesin
+ 
+  resetGame();                                      // can, saldırılar, kalp: sıfırdan
+  runStartMs = Date.now() - WARMUP_SECONDS * 1000;  // ısınma yok
+  fightAllowedAt = Date.now();
+  fightedSlot = null;
+  startBossIntro();
+  introReady = true;                                // giriş ekranını atla, hemen başla
+ 
+  // İstenen aşamadan başla
+  fightOffset = 0;
+  const stages = BOSSFIGHT[bossType];
+  let stageText = '';
+  if (stage !== undefined && stages) {
+    let idx = typeof stage === 'number' ? stage : -1;
+    if (typeof stage === 'string') {
+      for (let i = 0; i < stages.length; i++) {
+        if (stageKind(i) === stage) { idx = i; break; }
+      }
+    }
+    if (idx >= 0 && idx < stages.length) {
+      fightOffset = stages.slice(0, idx).reduce((a, b) => a + b, 0);
+      stageText = ` (aşama ${idx}: ${stageKind(idx)})`;
+    } else {
+      const kinds = stages.map((_, i) => `${i}=${stageKind(i)}`).join(', ');
+      console.warn(`testBoss: "${stage}" aşaması bulunamadı, baştan başlıyor. Aşamalar: ${kinds}`);
+    }
+  }
+  console.log(`testBoss: ${data.name} başlıyor${stageText}`);
+}
+window.testBoss = testBoss;
  
 // ===== KUTU VE OYUNCU =====
 const battleBox = {
@@ -894,7 +968,8 @@ function updateBoss() {
   }
   if (bossPhase === 'intro' && (introReady || (nowMs - phaseStart) / 1000 > INTRO.max)) {
     bossPhase = 'fight';
-    bossStartAt = nowMs;
+    bossStartAt = nowMs - fightOffset * 1000;
+    fightOffset = 0;
     fightedSlot = changeAt;
   }
   if (bossPhase === 'tired' && (nowMs - phaseStart) / 1000 > TIRED_SECONDS) {
@@ -1519,3 +1594,4 @@ function gameLoop() {
  
 loadBossData();
 gameLoop();
+ 
