@@ -510,6 +510,7 @@ function spawnHeal(now) {
       const r = beamRect(bm);
       if (x > r.x - m && x < r.x + r.w + m && y > r.y - m && y < r.y + r.h + m) { blocked = true; break; }
     }
+    for (const s of slashes) { if (distToSeg(x, y, s) < 26) { blocked = true; break; } }
     if (blocked) continue;
     heal.active = true;
     heal.x = x;
@@ -587,7 +588,8 @@ function drawHeal() {
 const BOSSFIGHT = {
   normalAttackMultiplier: 0,            // 0 = normal saldırılar kapalı, 0.2 = %20
   robot: [15, 5, 5, 5, 2, 15, 5, 5, 5], // füze 15 + 3 lazer x5, 2 sn YORGUN MOLA, tekrar = 62 sn
-  cloud: [20, 20, 20]                   // yağmur+rüzgar, şimşek, hortum = 60 sn
+  cloud: [20, 20, 20],                  // yağmur+rüzgar, şimşek, hortum = 60 sn
+  samurai: [18, 18, 2, 22]              // kılıç yağmuru, kaçınılmaz kesikler, yorgun mola, ikisi birlikte = 60 sn
 };
 const BOLT_PERIOD = 4.5;  // şimşek turları arası (uyarı 3 + çakma 1 + boşluk 0.5)
 const TORNADO = {
@@ -626,6 +628,134 @@ let missileTimer = 0;
 let rainAcc = 0;
 let lastBossT = performance.now();
  
+// ===== SAMURAI: KILIÇ YAĞMURU ve KAÇINILMAZ KESİKLER =====
+const SLASH = {
+  warn: 0.5, fire: 0.14, fade: 0.25,         // yarım saniye uyarı, çizik bir anda belirir
+  rainHalfWidth: 3,                          // kılıç yağmuru çiziklerinin hasar yarı kalınlığı
+  rainEveryStart: 1.3, rainEveryEnd: 0.8,    // yağmur dalgaları arası (sn), sona doğru sıklaşır
+  rainCountStart: 3, rainCountEnd: 6,        // dalga başına çizik sayısı
+  aimedOffset: 30,                           // her dalganın ilk çiziği oyuncunun bu kadar yakınına düşer
+  cutHalfWidth: 4,                           // kaçınılmaz kesiklerin hasar yarı kalınlığı
+  cutEveryStart: 1.0, cutEveryEnd: 0.65,     // kaçınılmaz kesikler arası (sn)
+  comboRainSlow: 1.3, comboCutSlow: 1.3      // son aşamada ikisi birlikte: biraz seyrek
+};
+const slashes = [];
+const samurai = { rainTimer: 0, cutTimer: 0 };
+ 
+// Bir noktadan geçen doğruyu kutunun iç kenarlarına kadar uzatır
+function clipSlash(px, py, ang) {
+  const b = battleBox, bw = b.borderWidth;
+  const xmin = b.x + bw, xmax = b.x + b.width - bw, ymin = b.y + bw, ymax = b.y + b.height - bw;
+  const dx = Math.cos(ang), dy = Math.sin(ang);
+  let t0 = -1e9, t1 = 1e9;
+  if (Math.abs(dx) > 1e-6) {
+    const a = (xmin - px) / dx, c = (xmax - px) / dx;
+    t0 = Math.max(t0, Math.min(a, c)); t1 = Math.min(t1, Math.max(a, c));
+  } else if (px < xmin || px > xmax) return null;
+  if (Math.abs(dy) > 1e-6) {
+    const a = (ymin - py) / dy, c = (ymax - py) / dy;
+    t0 = Math.max(t0, Math.min(a, c)); t1 = Math.min(t1, Math.max(a, c));
+  } else if (py < ymin || py > ymax) return null;
+  if (t1 <= t0) return null;
+  return { x1: px + dx * t0, y1: py + dy * t0, x2: px + dx * t1, y2: py + dy * t1 };
+}
+ 
+function addSlash(px, py, ang, startMs, hw, kind) {
+  const b = battleBox, bw = b.borderWidth;
+  px = Math.max(b.x + bw, Math.min(b.x + b.width - bw, px));
+  py = Math.max(b.y + bw, Math.min(b.y + b.height - bw, py));
+  const seg = clipSlash(px, py, ang);
+  if (!seg) return;
+  slashes.push({ ...seg, start: startMs, hw, kind, ang, cx: px, cy: py });
+}
+ 
+function distToSeg(px, py, s) {
+  const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+  const len2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((px - s.x1) * dx + (py - s.y1) * dy) / len2));
+  return Math.hypot(px - (s.x1 + t * dx), py - (s.y1 + t * dy));
+}
+ 
+function updateSamurai(kind, st, nowMs, dt) {
+  const k = st.t / st.dur;                                     // aşama içi ilerleme
+  const canSpawn = st.t < st.dur - (SLASH.warn + SLASH.fire + 0.6);
+  const doRain = kind === 'sword' || kind === 'combo';
+  const doCuts = kind === 'cuts' || kind === 'combo';
+  const combo = kind === 'combo';
+  const b = battleBox, bw = b.borderWidth;
+  const pcx = player.x + player.size / 2, pcy = player.y + player.size / 2;
+ 
+  // KILIÇ YAĞMURU: bir anda beliren uzun çizikler, art arda dalgalar
+  if (doRain && canSpawn) {
+    samurai.rainTimer -= dt;
+    if (samurai.rainTimer <= 0) {
+      samurai.rainTimer = lerp(SLASH.rainEveryStart, SLASH.rainEveryEnd, k) * (combo ? SLASH.comboRainSlow : 1);
+      const n = Math.round(lerp(SLASH.rainCountStart, SLASH.rainCountEnd, k));
+      for (let i = 0; i < n; i++) {
+        const vertical = Math.random() < 0.8;                  // çoğu yağmur gibi dikey/eğik
+        const ang = vertical ? Math.PI / 2 + rand(-0.6, 0.6) : rand(-0.45, 0.45);
+        let px, py;
+        if (i === 0) {                                          // ilki oyuncunun yakınına düşer
+          px = pcx + rand(-SLASH.aimedOffset, SLASH.aimedOffset);
+          py = pcy + rand(-SLASH.aimedOffset, SLASH.aimedOffset);
+        } else {
+          px = rand(b.x + bw, b.x + b.width - bw);
+          py = rand(b.y + bw, b.y + b.height - bw);
+        }
+        addSlash(px, py, ang, nowMs + i * 70 + rand(0, 90), SLASH.rainHalfWidth, 'rain');
+      }
+    }
+  }
+ 
+  // KAÇINILMAZ KESİKLER: oyuncunun bulunduğu noktada kesişen 4 kesik (8 yönden)
+  if (doCuts && canSpawn) {
+    samurai.cutTimer -= dt;
+    if (samurai.cutTimer <= 0) {
+      samurai.cutTimer = lerp(SLASH.cutEveryStart, SLASH.cutEveryEnd, k) * (combo ? SLASH.comboCutSlow : 1);
+      const base = Math.random() < 0.5 ? 0 : Math.PI / 8;
+      for (let i = 0; i < 4; i++) addSlash(pcx, pcy, base + i * Math.PI / 4, nowMs, SLASH.cutHalfWidth, 'cut');
+    }
+  }
+}
+ 
+function drawSlashes() {
+  const nowMs = Date.now();
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const s of slashes) {
+    const t = (nowMs - s.start) / 1000;
+    if (t < 0) continue;
+    const cut = s.kind === 'cut';
+    const col = cut ? '#ff4d6d' : '#b9c4ff';
+    const dx = s.x2 - s.x1, dy = s.y2 - s.y1, len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len, ext = 12;                // çizgi kenarlardan biraz taşar
+    const ax = s.x1 - ux * ext, ay = s.y1 - uy * ext, bx = s.x2 + ux * ext, by = s.y2 + uy * ext;
+ 
+    if (t < SLASH.warn) {
+      // UYARI: ince çizgi (kesikler için ayrıca hedef halkası)
+      const k = t / SLASH.warn;
+      ctx.globalAlpha = 0.3 + 0.6 * k;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+      if (cut) {
+        ctx.beginPath(); ctx.arc(s.cx, s.cy, 6 + 12 * (1 - k), 0, Math.PI * 2); ctx.stroke();
+      }
+    } else if (t < SLASH.warn + SLASH.fire + SLASH.fade) {
+      // ÇİZİK: bir anda belirir, hızla söner
+      const f = t - SLASH.warn;
+      ctx.globalAlpha = f < SLASH.fire ? 1 : Math.max(0, 1 - (f - SLASH.fire) / SLASH.fade);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = s.hw * 2 + 4;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+      ctx.strokeStyle = 'white';
+      ctx.lineWidth = Math.max(2, s.hw);
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+ 
 // Hortumdan fırlayan parçalar
 const tShot = { next: 0, ringNext: 0, pending: [], ring: null };
  
@@ -658,6 +788,7 @@ function resetBossState() {
   camp.timer = 0;
   tShot.pending.length = 0;
   tShot.ring = null;
+  slashes.length = 0;
 }
  
 function startBossIntro() {
@@ -689,6 +820,7 @@ function getStage(t, stages) {
  
 function stageKind(i) {
   if (bossType === 'cloud') return ['rain', 'bolt', 'tornado'][i];
+  if (bossType === 'samurai') return ['sword', 'cuts', 'rest', 'combo'][i];
   return ['missile', 'beam', 'beam', 'beam', 'rest', 'missile', 'beam', 'beam', 'beam'][i];
 }
  
@@ -796,6 +928,10 @@ function updateBoss() {
       tShot.next = TORNADO.grow + 0.8;   // ilk atış
       tShot.ringNext = 4;                // ilk halka patlaması (aşamanın 4. saniyesi)
     }
+    if (kind === 'sword' || kind === 'cuts' || kind === 'combo') {
+      samurai.rainTimer = 0.4;
+      samurai.cutTimer = 0.6;
+    }
   }
  
   if (st) {
@@ -829,6 +965,9 @@ function updateBoss() {
         });
       }
     }
+ 
+    // SAMURAI: kılıç yağmuru / kaçınılmaz kesikler
+    if (kind === 'sword' || kind === 'cuts' || kind === 'combo') updateSamurai(kind, st, nowMs, dt);
  
     // LAZER (robot) ve ŞİMŞEK (bulut): aşama boyunca art arda dalgalar
     if (kind === 'beam' || kind === 'bolt') {
@@ -960,6 +1099,9 @@ function updateBoss() {
   for (let i = strikes.length - 1; i >= 0; i--) {
     if ((nowMs - strikes[i].start) / 1000 > STRIKE.warn + STRIKE.fire + 0.25) strikes.splice(i, 1);
   }
+  for (let i = slashes.length - 1; i >= 0; i--) {
+    if ((nowMs - slashes[i].start) / 1000 > SLASH.warn + SLASH.fire + SLASH.fade) slashes.splice(i, 1);
+  }
   for (let i = beams.length - 1; i >= 0; i--) {
     if ((nowMs - beams[i].start) / 1000 > BEAM.warn + BEAM.fire + 0.3) beams.splice(i, 1);
   }
@@ -984,6 +1126,15 @@ function checkBossHits() {
     const t = (nowMs - s.start) / 1000;
     if (t >= STRIKE.warn && t < STRIKE.warn + STRIKE.fire &&
         Math.hypot(s.x - pcx, s.y - pcy) < STRIKE.radius + p.w / 2) {
+      hurtPlayer(now);
+      return;
+    }
+  }
+ 
+  // Kılıç çizikleri (sadece çizik belirdiği kısa anda)
+  for (const s of slashes) {
+    const t = (nowMs - s.start) / 1000;
+    if (t >= SLASH.warn && t < SLASH.warn + SLASH.fire + 0.04 && distToSeg(pcx, pcy, s) < s.hw + p.w / 2) {
       hurtPlayer(now);
       return;
     }
@@ -1054,10 +1205,14 @@ function drawBeams() {
         ctx.beginPath();
         const cx = r.x + r.w / 2;
         ctx.moveTo(cx, r.y);
-        for (let y = r.y + 16; y < r.y + r.h; y += 16) ctx.lineTo(cx + rand(-8, 8), y);
-        ctx.lineTo(cx, r.y + r.h);
+        for (let y = r.y + 20; y < r.y + r.h; y += 20) ctx.lineTo(cx + rand(-8, 8), y);
         ctx.stroke();
       }
+    } else {
+      // sönme
+      ctx.globalAlpha = Math.max(0, 1 - (t - BEAM.warn - BEAM.fire) / 0.3);
+      ctx.fillStyle = bm.color;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
     }
   }
   ctx.globalAlpha = 1;
@@ -1196,6 +1351,7 @@ function drawBoss() {
   drawStrikes();
   drawWind();
   drawTornadoFx();
+  drawSlashes();
  
   // Hortum
   if (tornado.active && tornado.r > 0) {
